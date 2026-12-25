@@ -64,7 +64,7 @@ export default function CriterionCard({ c, index }: { c: CriterionResult; index:
                 {c.evidence.map((e) => (
                   <li key={e.ref} className="text-sm">
                     <p>{e.text}</p>
-                    <p className="text-muted-foreground font-mono text-[11px]">
+                    <p className="text-muted-foreground font-mono text-xs">
                       {e.date ?? "undated"} · {e.ref}
                     </p>
                   </li>
@@ -137,7 +137,7 @@ export default function CriterionCard({ c, index }: { c: CriterionResult; index:
                   </tbody>
                 </table>
               </div>
-              <p className="text-muted-foreground mt-2 text-[11px]">
+              <p className="text-muted-foreground mt-2 text-xs">
                 Ranks start at 0. Fused = reciprocal rank fusion score.
               </p>
             </div>
@@ -154,7 +154,7 @@ export default function CriterionCard({ c, index }: { c: CriterionResult; index:
                   </li>
                 ))}
               </ul>
-              <p className="text-muted-foreground mt-2 text-[11px]">
+              <p className="text-muted-foreground mt-2 text-xs">
                 Prompt SHA-256 <span className="font-mono">{c.prompt_sha256.slice(0, 16)}…</span> · {c.latency_ms} ms
               </p>
             </div>

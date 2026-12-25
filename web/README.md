@@ -44,7 +44,7 @@ Other files:
 - `lib/api.ts`: every API type and call (the contract in one file), plus the reason-required rule mirrored from the API.
 - `components/ui/`: design-system primitives (button, card, badge, alert, form fields, radio cards, skeleton), shadcn/ui style on Radix.
 - `components/`: app header and demo banner, theme toggle, badges, criterion card, reviewer panel, audit table, empty/error/loading states.
-- `app/globals.css`: Tailwind v4 plus the design tokens (CSS variables for light and dark: slate neutrals, teal accent, success/warning/danger/info).
+- `app/globals.css`: Tailwind v4 plus the design tokens in three layers: primitives (slate, teal and semantic palettes), semantic names that switch for light and dark (surface, primary, success/warning/danger/info), and component tokens (button, input, card, focus ring). Every text/background pair meets WCAG AA in both themes.
 
 ## Quality
 

@@ -76,7 +76,7 @@ export default function AuditTable({ events, showRequest = true }: { events: Aud
                 <summary className="text-muted-foreground hover:text-foreground cursor-pointer">
                   Raw event and hash
                 </summary>
-                <pre className="bg-surface-muted mt-2 overflow-x-auto rounded-md p-3 font-mono text-[11px] leading-relaxed">
+                <pre className="bg-surface-muted mt-2 overflow-x-auto rounded-md p-3 font-mono text-xs leading-relaxed">
                   {JSON.stringify({ details: e.details, hash: e.hash, prev_hash: e.prev_hash }, null, 2)}
                 </pre>
               </details>

@@ -1,8 +1,11 @@
 /*
- * ClaimPilot design tokens (shared FDE portfolio system).
- * Slate neutrals, teal accent, semantic success/warning/danger/info, light + dark.
- * Components use the semantic names (bg-surface, text-muted-foreground, border-border, ...),
- * never raw palette colours, so a theme change happens here only.
+ * ClaimPilot design tokens (shared FDE portfolio system), in three layers:
+ *   1. Primitives: raw palette values (slate, teal, green, amber, red, blue). Nothing else uses hex.
+ *   2. Semantic:   purpose names (background, surface, primary, success...) that switch for dark mode.
+ *   3. Component:  per-component names (button, input, card, focus ring) built from semantic tokens.
+ * Components use the Tailwind utilities generated from layers 2-3 (bg-surface, text-muted-foreground,
+ * border-input...), never raw palette colours, so a theme change happens here only.
+ * Contrast: every text/background pair below meets WCAG AA (4.5:1) in both themes.
  * Spacing follows an 8 px rhythm: use even Tailwind steps (2 = 8 px, 4 = 16 px, 6 = 24 px).
  */
 @import "tailwindcss";
@@ -10,64 +13,133 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ---------- 1. Primitives ---------- */
 :root {
-  --background: #f8fafc; /* slate-50 */
-  --surface: #ffffff;
-  --surface-muted: #f1f5f9; /* slate-100 */
-  --foreground: #0f172a; /* slate-900 */
-  --muted-foreground: #475569; /* slate-600, 7.6:1 on white */
-  --border: #e2e8f0; /* slate-200 */
-  --border-strong: #cbd5e1; /* slate-300 */
-  --primary: #0f766e; /* teal-700, 5.5:1 with white text */
-  --primary-hover: #115e59; /* teal-800 */
-  --primary-foreground: #ffffff;
-  --primary-soft: #f0fdfa; /* teal-50 */
-  --primary-soft-foreground: #115e59;
-  --ring: #0d9488; /* teal-600 */
+  --slate-50: #f8fafc;
+  --slate-100: #f1f5f9;
+  --slate-200: #e2e8f0;
+  --slate-300: #cbd5e1;
+  --slate-400: #94a3b8;
+  --slate-600: #475569;
+  --slate-700: #334155;
+  --slate-800: #1e293b;
+  --slate-900: #0f172a;
+  --slate-950: #020617;
+  --white: #ffffff;
 
-  --success: #15803d;
-  --success-soft: #f0fdf4;
-  --success-border: #bbf7d0;
-  --warning: #92400e;
-  --warning-soft: #fffbeb;
-  --warning-border: #fde68a;
-  --danger: #b91c1c;
-  --danger-soft: #fef2f2;
-  --danger-border: #fecaca;
-  --info: #1d4ed8;
-  --info-soft: #eff6ff;
-  --info-border: #bfdbfe;
+  --teal-50: #f0fdfa;
+  --teal-200: #99f6e4;
+  --teal-300: #5eead4;
+  --teal-400: #2dd4bf;
+  --teal-600: #0d9488;
+  --teal-700: #0f766e;
+  --teal-800: #115e59;
+  --teal-950: #042f2e;
+
+  --green-50: #f0fdf4;
+  --green-200: #bbf7d0;
+  --green-300: #86efac;
+  --green-700: #15803d;
+  --green-800: #166534;
+  --green-950: #052e16;
+  --amber-50: #fffbeb;
+  --amber-200: #fde68a;
+  --amber-300: #fcd34d;
+  --amber-800: #92400e;
+  --amber-950: #451a03;
+  --red-50: #fef2f2;
+  --red-200: #fecaca;
+  --red-300: #fca5a5;
+  --red-700: #b91c1c;
+  --red-800: #991b1b;
+  --red-950: #450a0a;
+  --blue-50: #eff6ff;
+  --blue-200: #bfdbfe;
+  --blue-300: #93c5fd;
+  --blue-700: #1d4ed8;
+  --blue-800: #1e40af;
+  --blue-950: #172554;
+}
+
+/* ---------- 2. Semantic (light) ---------- */
+:root {
+  --background: var(--slate-50);
+  --surface: var(--white);
+  --surface-muted: var(--slate-100);
+  --foreground: var(--slate-900);
+  --muted-foreground: var(--slate-600); /* 7.6:1 on white */
+  --border: var(--slate-200);
+  --border-strong: var(--slate-300);
+  --primary: var(--teal-700); /* 5.5:1 with white text */
+  --primary-hover: var(--teal-800);
+  --primary-foreground: var(--white);
+  --primary-soft: var(--teal-50);
+  --primary-soft-foreground: var(--teal-800);
+  --ring: var(--teal-600);
+
+  --success: var(--green-700);
+  --success-soft: var(--green-50);
+  --success-border: var(--green-200);
+  --warning: var(--amber-800);
+  --warning-soft: var(--amber-50);
+  --warning-border: var(--amber-200);
+  --danger: var(--red-700);
+  --danger-soft: var(--red-50);
+  --danger-border: var(--red-200);
+  --info: var(--blue-700);
+  --info-soft: var(--blue-50);
+  --info-border: var(--blue-200);
   color-scheme: light;
 }
 
+/* ---------- 2. Semantic (dark) ---------- */
 .dark {
-  --background: #020617; /* slate-950 */
-  --surface: #0f172a; /* slate-900 */
-  --surface-muted: #1e293b; /* slate-800 */
-  --foreground: #f8fafc;
-  --muted-foreground: #94a3b8; /* slate-400, 6.9:1 on slate-900 */
-  --border: #1e293b;
-  --border-strong: #334155;
-  --primary: #2dd4bf; /* teal-400 */
-  --primary-hover: #5eead4;
-  --primary-foreground: #042f2e;
-  --primary-soft: #042f2e;
-  --primary-soft-foreground: #99f6e4;
-  --ring: #2dd4bf;
+  --background: var(--slate-950);
+  --surface: var(--slate-900);
+  --surface-muted: var(--slate-800);
+  --foreground: var(--slate-50);
+  --muted-foreground: var(--slate-400); /* 6.9:1 on slate-900 */
+  --border: var(--slate-800);
+  --border-strong: var(--slate-700);
+  --primary: var(--teal-400);
+  --primary-hover: var(--teal-300);
+  --primary-foreground: var(--teal-950);
+  --primary-soft: var(--teal-950);
+  --primary-soft-foreground: var(--teal-200);
+  --ring: var(--teal-400);
 
-  --success: #86efac;
-  --success-soft: #052e16;
-  --success-border: #166534;
-  --warning: #fcd34d;
-  --warning-soft: #451a03;
-  --warning-border: #92400e;
-  --danger: #fca5a5;
-  --danger-soft: #450a0a;
-  --danger-border: #991b1b;
-  --info: #93c5fd;
-  --info-soft: #172554;
-  --info-border: #1e40af;
+  --success: var(--green-300);
+  --success-soft: var(--green-950);
+  --success-border: var(--green-800);
+  --warning: var(--amber-300);
+  --warning-soft: var(--amber-950);
+  --warning-border: var(--amber-800);
+  --danger: var(--red-300);
+  --danger-soft: var(--red-950);
+  --danger-border: var(--red-800);
+  --info: var(--blue-300);
+  --info-soft: var(--blue-950);
+  --info-border: var(--blue-800);
   color-scheme: dark;
+}
+
+/* ---------- 3. Component ---------- */
+:root {
+  --button-primary-bg: var(--primary);
+  --button-primary-bg-hover: var(--primary-hover);
+  --button-primary-fg: var(--primary-foreground);
+  --input-bg: var(--surface);
+  --input-border: var(--border-strong);
+  --input-border-hover: var(--slate-400);
+  --card-bg: var(--surface);
+  --card-border: var(--border);
+  --focus-ring: var(--ring);
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --duration-fast: 150ms;
+}
+.dark {
+  --input-border-hover: var(--slate-600);
 }
 
 @theme inline {
@@ -99,6 +171,14 @@
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
   --color-info-border: var(--info-border);
+  --color-button-primary: var(--button-primary-bg);
+  --color-button-primary-hover: var(--button-primary-bg-hover);
+  --color-button-primary-foreground: var(--button-primary-fg);
+  --color-input: var(--input-bg);
+  --color-input-border: var(--input-border);
+  --color-input-border-hover: var(--input-border-hover);
+  --color-card: var(--card-bg);
+  --color-card-border: var(--card-border);
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -121,9 +201,18 @@
   }
   /* Visible keyboard focus everywhere; mouse clicks don't show the ring. */
   :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
+    outline: var(--focus-ring-width) solid var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
     border-radius: 4px;
+  }
+  /* Tailwind v4 no longer sets a pointer cursor on buttons; restore it for everything clickable. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="radio"]:not(:disabled),
+  summary,
+  select,
+  label[for] {
+    cursor: pointer;
   }
   @media (prefers-reduced-motion: reduce) {
     *,

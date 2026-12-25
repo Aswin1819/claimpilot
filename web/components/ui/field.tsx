@@ -11,7 +11,7 @@ import type {
 import { cn } from "@/lib/utils";
 
 const control =
-  "w-full rounded-md border border-border-strong bg-surface px-3 text-sm text-foreground placeholder:text-muted-foreground transition-colors hover:border-muted-foreground focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-danger";
+  "w-full rounded-md border border-input-border bg-input px-3 text-sm text-foreground placeholder:text-muted-foreground transition-colors hover:border-input-border-hover focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-60 aria-[invalid=true]:border-danger";
 
 export function Label({ className, ...props }: ComponentProps<typeof LabelPrimitive.Root>) {
   return <LabelPrimitive.Root className={cn("text-foreground text-sm font-medium", className)} {...props} />;
