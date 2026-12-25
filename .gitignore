@@ -1,11 +1,41 @@
-data/raw/
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
 **/.venv/
 __pycache__/
 *.pyc
 .pytest_cache/
-backend/*.db
-.env
-web/node_modules/
+.ruff_cache/
+.mypy_cache/
+.cache/
+
+# Local databases
+*.db
+*.db-journal
+
+# Node / Next.js
+node_modules/
 web/.next/
+web/out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Raw downloads (fetched by scripts/fetch_data.py; the Synthea zip is ~37 MB)
+data/raw/
+
+# Guide build output (the PDF itself is committed)
+docs/guide/guide.html
+docs/guide/preview/
+
+# Eval tool output
 evals/promptfoo/results.json
 evals/promptfoo/.promptfoo/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

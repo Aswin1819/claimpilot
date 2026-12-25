@@ -304,7 +304,7 @@ def select() -> None:
 
     ids = sorted({p["patient_id"] for p in plan})
     (ROOT / "evals/selected_patients.txt").write_text("\n".join(ids) + "\n")
-    (ROOT / "evals/case_plan.json").write_text(json.dumps(plan, indent=1))
+    (ROOT / "evals/case_plan.json").write_text(json.dumps(plan, indent=1) + "\n")
     print(f"selected {len(plan)} cases over {len(ids)} patients")
 
 
