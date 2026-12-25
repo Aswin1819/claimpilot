@@ -1,0 +1,11 @@
+# Lint + format config for all Python in the repo (backend, evals, scripts).
+target-version = "py311"
+line-length = 120
+extend-exclude = ["backend/.venv", "web", "data"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "BLE"]
+ignore = ["E501"]   # long lines are left to the formatter
+
+[lint.isort]
+known-first-party = ["claimpilot"]

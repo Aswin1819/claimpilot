@@ -1,0 +1,9 @@
+[project]
+name = "claimpilot"
+version = "0.1.0"
+description = "Prior-authorization review copilot (demo, synthetic data, not for clinical use)"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]

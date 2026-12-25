@@ -1,0 +1,11 @@
+data/raw/
+**/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+backend/*.db
+.env
+web/node_modules/
+web/.next/
+evals/promptfoo/results.json
+evals/promptfoo/.promptfoo/

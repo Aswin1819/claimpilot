@@ -1,0 +1,38 @@
+# ClaimPilot: Postgres+pgvector (5503), API (8103), web (3103).
+#   docker compose up --build        then open http://localhost:3103
+# Put ANTHROPIC_API_KEY in a .env file next to this one to use Claude; without it the API uses the offline fake judge.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: claimpilot
+      POSTGRES_PASSWORD: claimpilot      # local demo only
+      POSTGRES_DB: claimpilot
+    ports: ["5503:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U claimpilot"]
+      interval: 3s
+      retries: 20
+
+  api:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    environment:
+      CLAIMPILOT_DATABASE_URL: postgresql+psycopg://claimpilot:claimpilot@db:5432/claimpilot
+      CLAIMPILOT_DATA_DIR: /app/data
+      CLAIMPILOT_LLM_PROVIDER: auto
+      CLAIMPILOT_CORS_ORIGINS: http://localhost:3103
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports: ["8103:8103"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  web:
+    build:
+      context: ./web
+      args: { NEXT_PUBLIC_API_URL: "http://localhost:8103" }
+    ports: ["3103:3103"]
+    depends_on: [api]
+
+volumes:
+  pgdata:
