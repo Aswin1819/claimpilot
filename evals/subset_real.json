@@ -1,0 +1,5 @@
+{
+  "why": "Small, fixed subset for runs on a real model through the user's Claude subscription. 12 cases, 44 criterion calls (cap 50 incl. retries). Covers every service and gold outcome, plus the known hard cases: stale oxygen tests (016, 017) and a never-smoker (037).",
+  "case_ids": ["case-001", "case-003", "case-009", "case-010", "case-016", "case-017", "case-019",
+               "case-022", "case-023", "case-029", "case-031", "case-037"]
+}

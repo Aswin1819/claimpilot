@@ -1,0 +1,236 @@
+[
+ {
+  "patient_id": "277e995d-a4a3-1d51-9deb-c4f147240472",
+  "service": "cpap",
+  "request_date": "2026-12-20",
+  "selection": "sleep apnea diagnosis"
+ },
+ {
+  "patient_id": "798610d8-1ec4-e100-5e76-0953312f4f6c",
+  "service": "cpap",
+  "request_date": "2026-12-20",
+  "selection": "sleep apnea diagnosis"
+ },
+ {
+  "patient_id": "c6aef365-1ea8-a7d7-3a7c-4a213b32dd0a",
+  "service": "cpap",
+  "request_date": "2026-12-20",
+  "selection": "obesity/hypertension, no OSA diagnosis"
+ },
+ {
+  "patient_id": "d6665e5b-90e7-b3c5-332e-6bb4abdd2c66",
+  "service": "cpap",
+  "request_date": "2026-12-20",
+  "selection": "obesity/hypertension, no OSA diagnosis"
+ },
+ {
+  "patient_id": "a2185e08-af41-758a-b3f0-530147d636cf",
+  "service": "cpap",
+  "request_date": "2026-12-20",
+  "selection": "obesity/hypertension, no OSA diagnosis"
+ },
+ {
+  "patient_id": "4d163769-a988-9430-1dbd-07986e3d5d60",
+  "service": "cpap",
+  "request_date": "2026-12-20",
+  "selection": "obesity/hypertension, no OSA diagnosis"
+ },
+ {
+  "patient_id": "9f498a06-39ea-0db5-9a16-0fe747ff3915",
+  "service": "cpap",
+  "request_date": "2026-12-20",
+  "selection": "obesity/hypertension, no OSA diagnosis"
+ },
+ {
+  "patient_id": "469c194c-d795-9bc1-9c4e-391c0a5e2ddf",
+  "service": "cpap",
+  "request_date": "2026-12-20",
+  "selection": "obesity/hypertension, no OSA diagnosis"
+ },
+ {
+  "patient_id": "52ffcc3d-263a-552c-67de-c09830af0ad7",
+  "service": "home_oxygen",
+  "request_date": "2021-01-04",
+  "selection": "hypoxemic test; request the day after (time of need)"
+ },
+ {
+  "patient_id": "db7446d1-481d-a5fe-a75c-83f972476520",
+  "service": "home_oxygen",
+  "request_date": "2025-08-27",
+  "selection": "hypoxemic test; request the day after (time of need)"
+ },
+ {
+  "patient_id": "87faf771-9403-d6f3-f614-f98774316bbb",
+  "service": "home_oxygen",
+  "request_date": "2021-01-04",
+  "selection": "hypoxemic test; request the day after (time of need)"
+ },
+ {
+  "patient_id": "d4975fb9-1c03-f32d-3727-3ec2aa45c0e9",
+  "service": "home_oxygen",
+  "request_date": "2020-11-29",
+  "selection": "hypoxemic test; request the day after (time of need)"
+ },
+ {
+  "patient_id": "e958bf2c-dc03-8946-2a90-7254b3f15d72",
+  "service": "home_oxygen",
+  "request_date": "2021-02-01",
+  "selection": "hypoxemic test; request the day after (time of need)"
+ },
+ {
+  "patient_id": "8a0829a2-41ff-6919-a713-4ec3d17da28f",
+  "service": "home_oxygen",
+  "request_date": "2020-07-23",
+  "selection": "hypoxemic test; request the day after (time of need)"
+ },
+ {
+  "patient_id": "30f93657-7cd9-43d9-39db-744b2417cc29",
+  "service": "home_oxygen",
+  "request_date": "2021-01-15",
+  "selection": "hypoxemic test; request the day after (time of need)"
+ },
+ {
+  "patient_id": "87faf771-9403-d6f3-f614-f98774316bbb",
+  "service": "home_oxygen",
+  "request_date": "2026-12-20",
+  "selection": "hypoxemic test long before request (stale)"
+ },
+ {
+  "patient_id": "52ffcc3d-263a-552c-67de-c09830af0ad7",
+  "service": "home_oxygen",
+  "request_date": "2026-12-20",
+  "selection": "hypoxemic test long before request (stale)"
+ },
+ {
+  "patient_id": "30f93657-7cd9-43d9-39db-744b2417cc29",
+  "service": "home_oxygen",
+  "request_date": "2026-12-20",
+  "selection": "hypoxemic test long before request (stale)"
+ },
+ {
+  "patient_id": "fbccb7f6-b0e7-694e-93cd-85a511fbf60d",
+  "service": "home_oxygen",
+  "request_date": "2022-06-21",
+  "selection": "normal oximetry/blood gas"
+ },
+ {
+  "patient_id": "4c921e4b-5bb3-0f99-5b27-601cfb0d8cb4",
+  "service": "home_oxygen",
+  "request_date": "2023-09-15",
+  "selection": "normal oximetry/blood gas"
+ },
+ {
+  "patient_id": "c58df2e3-6c6d-6cef-5ee9-e6853fdbb1a7",
+  "service": "home_oxygen",
+  "request_date": "2024-06-02",
+  "selection": "normal oximetry/blood gas"
+ },
+ {
+  "patient_id": "b0a02c1e-3ff0-bc78-c924-f32050c0f619",
+  "service": "bariatric_surgery",
+  "request_date": "2026-12-20",
+  "selection": "BMI >= 35"
+ },
+ {
+  "patient_id": "c7893a88-0747-8301-fe2a-c4ebc04f45b8",
+  "service": "bariatric_surgery",
+  "request_date": "2026-12-20",
+  "selection": "BMI 30-35"
+ },
+ {
+  "patient_id": "c31e1a4f-7d94-50f1-cb03-3d632f54fa7c",
+  "service": "bariatric_surgery",
+  "request_date": "2026-12-20",
+  "selection": "BMI 30-35"
+ },
+ {
+  "patient_id": "db17886c-ba2f-218b-7f9f-addeb790f016",
+  "service": "bariatric_surgery",
+  "request_date": "2026-12-20",
+  "selection": "BMI 30-35"
+ },
+ {
+  "patient_id": "c32b35f4-5cda-7b10-fdc1-0bbafd67a1a4",
+  "service": "bariatric_surgery",
+  "request_date": "2026-12-20",
+  "selection": "BMI 30-35"
+ },
+ {
+  "patient_id": "fbccb7f6-b0e7-694e-93cd-85a511fbf60d",
+  "service": "bariatric_surgery",
+  "request_date": "2026-12-20",
+  "selection": "BMI 30-35"
+ },
+ {
+  "patient_id": "bd1d3c18-0297-185e-dc16-6a60d67a3f4f",
+  "service": "bariatric_surgery",
+  "request_date": "2026-12-20",
+  "selection": "BMI 30-35"
+ },
+ {
+  "patient_id": "87faf771-9403-d6f3-f614-f98774316bbb",
+  "service": "bariatric_surgery",
+  "request_date": "2026-12-20",
+  "selection": "BMI < 30"
+ },
+ {
+  "patient_id": "ca2a7c50-f925-5bbf-803e-c0add50f87aa",
+  "service": "bariatric_surgery",
+  "request_date": "2026-12-20",
+  "selection": "BMI < 30"
+ },
+ {
+  "patient_id": "db7446d1-481d-a5fe-a75c-83f972476520",
+  "service": "ldct_lung_screening",
+  "request_date": "2026-12-20",
+  "selection": "ex-smoker"
+ },
+ {
+  "patient_id": "d4dc9d66-2ae5-2d3e-4417-381bb36bd71e",
+  "service": "ldct_lung_screening",
+  "request_date": "2026-12-20",
+  "selection": "ex-smoker"
+ },
+ {
+  "patient_id": "67ba670f-b142-ad45-3900-94b24b7db80f",
+  "service": "ldct_lung_screening",
+  "request_date": "2026-12-20",
+  "selection": "ex-smoker"
+ },
+ {
+  "patient_id": "3de4b3c5-a837-fdac-dec9-9ce14dd49a97",
+  "service": "ldct_lung_screening",
+  "request_date": "2026-12-20",
+  "selection": "ex-smoker"
+ },
+ {
+  "patient_id": "b47a6acd-66dd-c94e-aa63-3de38c48b941",
+  "service": "ldct_lung_screening",
+  "request_date": "2026-12-20",
+  "selection": "ex-smoker"
+ },
+ {
+  "patient_id": "38238176-6e4e-05a9-7242-c810d05d64ff",
+  "service": "ldct_lung_screening",
+  "request_date": "2026-12-20",
+  "selection": "ex-smoker"
+ },
+ {
+  "patient_id": "eb8a1828-5ad4-5f91-f8ba-6cbfb79bbefb",
+  "service": "ldct_lung_screening",
+  "request_date": "2026-12-20",
+  "selection": "never smoker"
+ },
+ {
+  "patient_id": "87faf771-9403-d6f3-f614-f98774316bbb",
+  "service": "ldct_lung_screening",
+  "request_date": "2026-12-20",
+  "selection": "never smoker"
+ },
+ {
+  "patient_id": "cb370c45-fc65-2aa8-5230-91ab0121ffbb",
+  "service": "ldct_lung_screening",
+  "request_date": "2026-12-20",
+  "selection": "never smoker"
+ }
+]

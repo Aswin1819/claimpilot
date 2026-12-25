@@ -1,0 +1,15 @@
+{
+  "_comment": "CI gate for the offline fake judge (pipeline regressions). Set ~3 points under the current baseline; see evals/report.md. Real-model thresholds belong in a separate, scheduled job with an API key.",
+  "min": {
+    "criterion_accuracy": 0.88,
+    "recommendation_accuracy": 0.85,
+    "clause_citation_precision": 0.95,
+    "evidence_citation_precision": 0.80,
+    "clause_recall_at_k": 0.95,
+    "faithfulness": 0.90
+  },
+  "max": {
+    "unsafe_approvals": 3,
+    "unsafe_met_rate": 0.03
+  }
+}

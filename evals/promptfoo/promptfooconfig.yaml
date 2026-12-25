@@ -1,0 +1,16 @@
+# promptfoo view of the ClaimPilot eval: one test per labelled case, graded by assert_case.py.
+# Run from this folder:   npx promptfoo@latest eval      (then: npx promptfoo@latest view)
+# PROMPTFOO_PYTHON must point at the backend venv's python (see evals/README in LEARNING.md).
+description: ClaimPilot prior-auth criterion checks vs gold labels
+prompts:
+  - "{{case_id}}"          # the provider ignores the prompt text; the case id selects the request
+providers:
+  - id: file://provider.py
+    label: claimpilot
+defaultTest:
+  assert:
+    - type: python
+      value: file://assert_case.py
+tests: file://tests.yaml
+evaluateOptions:
+  maxConcurrency: 1
