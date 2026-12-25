@@ -1,0 +1,60 @@
+name: ci
+on: [push, pull_request]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install "ruff>=0.6"
+      - name: Python lint + format
+        run: ruff check . && ruff format --check .
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: Web lint, types, format
+        run: cd web && npm ci && npm run lint && npm run typecheck && npm run format:check
+
+  backend:
+    runs-on: ubuntu-latest
+    env:
+      CLAIMPILOT_LLM_PROVIDER: fake      # offline: no API key, no cost
+      CLAIMPILOT_EMBEDDER: hash          # no model download in CI
+      CLAIMPILOT_RERANKER: none
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -r backend/requirements.txt pytest httpx
+      - name: Unit + integration tests
+        run: cd backend && pytest -q
+      - name: Eval gate (fails the build if a metric drops below evals/thresholds.json)
+        run: python evals/run_evals.py --judge fake --gate
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - run: cd web && npm ci && npm run build
+
+  # Real-model eval: runs only when the repo has an ANTHROPIC_API_KEY secret.
+  eval-claude:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -r backend/requirements.txt
+      - name: Eval with Claude (skipped without a key)
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "no ANTHROPIC_API_KEY secret; skipping"; exit 0; fi
+          python evals/run_evals.py --judge anthropic
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: eval-report, path: "evals/report.md" }
