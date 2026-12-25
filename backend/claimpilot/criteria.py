@@ -58,7 +58,9 @@ CRITERIA: list[Criterion] = [
         "cpap",
         "OSA diagnosed after clinical evaluation",
         "Is obstructive sleep apnea diagnosed, with a clinical evaluation documented?",
-        "Look for a sleep apnea diagnosis and a clinical sleep assessment or evaluation.",
+        "An active sleep apnea diagnosis counts as met, even when the record does not spell out "
+        "'obstructive': a coded diagnosis is made by a clinician after evaluation. Use insufficient only "
+        "when there is no sleep apnea diagnosis at all.",
         "positive diagnosis of OSA must include a clinical evaluation",
         "diagnosis sleep apnea obstructive assessment evaluation",
         ("sleep apnea",),
@@ -126,7 +128,10 @@ CRITERIA: list[Criterion] = [
         "home_oxygen",
         "Acute or chronic condition causing hypoxemia",
         "Is an acute or chronic condition documented that causes hypoxemia and that oxygen can relieve (e.g. COPD, emphysema, pneumonia, COVID-19, respiratory failure, heart failure)?",
-        "Look for an active or recent diagnosis of a respiratory or cardiac condition.",
+        "Count only an active diagnosis, or one resolved at most 30 days before the request, of COPD, "
+        "emphysema, pneumonia, COVID-19, respiratory failure, hypoxemia or heart failure. Other heart "
+        "conditions (for example ischemic heart disease) do not count on their own, and neither does a "
+        "diagnosis resolved more than 30 days earlier.",
         "oxygen covered in the home for acute or chronic conditions when the patient exhibits hypoxemia",
         "diagnosis COPD emphysema pneumonia COVID-19 coronavirus disease respiratory failure hypoxemia heart failure",
         (

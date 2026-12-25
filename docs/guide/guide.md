@@ -331,6 +331,8 @@ All 44 answers were valid JSON on the first try, so no retries were needed. The 
 
 **Search ablation.** Simple hashed vectors, `bge-small` vectors, and `bge-small` plus the fused reranker all reach 100% recall@3. Each policy has only 17 to 36 clauses, so recall saturates. On larger policy sets the better models should matter more.
 
+**The two disagreements, fixed at the cause.** Both of real Claude's criterion misses came from the guidance text in `criteria.py`, not from search: it asked for a "respiratory or cardiac condition" where the label rule lists specific conditions, and it asked for a separate clinical assessment where the rule accepts any coded sleep apnea diagnosis. The guidance now says what the rules say. A re-run of just those two cases (7 calls) matched the labels on all 10 criteria. The lesson: when the model and your labels disagree, read your own prompt first.
+
 **Small numbers.** With 151 checks, one flipped answer moves accuracy by about 0.7 points. On the 44-check subset it moves it by about 2.3 points. Treat small differences as noise.
 
 # 8. What is stubbed, and why

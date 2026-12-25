@@ -59,7 +59,7 @@ Claude caught both stale-oxygen traps that the fake judge approves: it read the 
 - **case-001:** the record says "sleep apnea", not *obstructive* sleep apnea, and Claude said *insufficient*.
 - **case-019:** it counted active ischemic heart disease, because the prompt's guidance says "respiratory or cardiac condition", while the label rule lists only heart failure.
 
-Its one unfaithful rationale quotes a venous PO2 value from a fact it did not cite. Twelve cases is a small sample: one flipped answer moves criterion accuracy by about 2 points.
+Both misses traced back to the prompt guidance, which said something different from the frozen label rules. The guidance now matches the rules, and a re-run of those two cases (7 calls) matches gold on all 10 criteria; the full 44-call table above was not re-run. Its one unfaithful rationale quotes a venous PO2 value from a fact it did not cite. Twelve cases is a small sample: one flipped answer moves criterion accuracy by about 2 points.
 
 **Full set, offline fake judge** ([evals/report.md](evals/report.md)): 39 cases, 151 checks.
 

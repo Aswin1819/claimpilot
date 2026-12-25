@@ -26,3 +26,12 @@ Run at 2026-12-25T08:51:09. Subset: `evals/subset_real.json` (12 cases, 44 model
 |---|---|---|---|
 | case-001 | cpap.osa_dx | met | insufficient |
 | case-019 | o2.condition | insufficient | met |
+
+### Follow-up (2026-12-25): both disagreements traced to the prompt guidance
+
+Both misses came from the criterion guidance in `backend/claimpilot/criteria.py`, which said something different from the frozen label rules in `LABELS.md`. Retrieval had found the right facts and clauses both times.
+
+- `cpap.osa_dx`: the guidance asked for "a sleep apnea diagnosis and a clinical sleep assessment". The rule accepts any active sleep-apnea Condition. The guidance now says a coded sleep apnea diagnosis counts even without the word "obstructive".
+- `o2.condition`: the guidance said "respiratory or cardiac condition". The rule lists COPD, emphysema, pneumonia, COVID-19, respiratory failure, hypoxemia and heart failure, active or resolved within 30 days. The guidance now names that list and says other heart conditions do not count on their own.
+
+Re-run of just these two cases on Claude Opus (7 calls): all 10 criteria and both recommendations match the gold labels. The table above is the original 44-call run and was not re-run in full.
