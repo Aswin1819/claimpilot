@@ -1,0 +1,12 @@
+flowchart TB
+  A[("Synthea sample zip<br/>117 bundles")] --> B["build_cases.py --select<br/>pick patients per service"]
+  B --> C["prepare_data.py<br/>slim bundles into data/patients"]
+  C --> D["build_cases.py<br/>gold rules on the full record"]
+  D --> E[("cases.jsonl<br/>39 cases, 151 labels<br/>frozen in git")]
+  E --> F["run_evals.py<br/>run the real pipeline"]
+  E --> L["promptfoo<br/>per-case pass / fail"]
+  F --> G["Score: accuracy, citations,<br/>recall@3, faithfulness, abstention"]
+  G --> H["report.md + results JSON"]
+  G --> I{"CI gate<br/>thresholds.json"}
+  I -- below --> J["Build fails"]
+  I -- ok --> K["Build passes"]

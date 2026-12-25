@@ -1,0 +1,16 @@
+flowchart TD
+  A["Criterion, e.g. BMI of 35 or more"] --> B["Search policy clauses<br/>for this service only"]
+  A --> C["Search the patient's facts<br/>plus exact keyword matches"]
+  B --> D["Label clauses C1, C2, C3"]
+  C --> E["Redact facts<br/>E1..En, day offsets"]
+  D --> F["Build prompt"]
+  E --> F
+  F --> G{"PHI guard:<br/>any identifier left?"}
+  G -- yes --> H["Refuse. Nothing is sent.<br/>Audit llm.blocked_phi"]
+  G -- no --> I["Judge returns status,<br/>evidence ids, clause ids"]
+  I --> K{"Cited ids were<br/>all shown to the model?"}
+  K -- "unknown ids" --> L["Drop them, record<br/>as invalid citations"]
+  K -- yes --> M
+  L --> M{"Status met or not_met<br/>with at least one valid fact<br/>and one valid clause?"}
+  M -- yes --> N["Keep the verdict"]
+  M -- no --> O["Downgrade to insufficient<br/>(abstain, don't bluff)"]

@@ -1,0 +1,33 @@
+flowchart TB
+  UI["Reviewer's browser<br/>Next.js web app · port 3103<br/>queue · intake · review · audit"]
+  subgraph API["FastAPI backend · port 8103"]
+    direction TB
+    R["api.py<br/>routes + reviewer rules"]
+    E["engine.py<br/>review pipeline"]
+    D["store.py<br/>DB + audit chain"]
+    F["fhir.py<br/>FHIR to facts"]
+    P["policies.py<br/>clause chunking"]
+    S["retrieval.py<br/>BM25 + vectors<br/>+ RRF + rerank"]
+    X["redaction.py<br/>PHI removal + guard"]
+    J["llm.py<br/>judge interface"]
+  end
+  PT[("data/patients<br/>Synthea FHIR")]
+  PO[("data/policies<br/>CMS NCDs")]
+  DB[("SQLite, or<br/>Postgres + pgvector")]
+  CC["Claude Code CLI<br/>your Claude login · opus"]
+  C["Claude API<br/>claude-sonnet-5-6"]
+  FK["Fake judge<br/>offline: tests + CI"]
+  UI -- "HTTP JSON" --> R
+  R --> E
+  R --> D
+  E --> F
+  E --> P
+  E --> S
+  E --> X
+  X --> J
+  F --> PT
+  P --> PO
+  D --> DB
+  J -. "local default" .-> CC
+  J -. "API key set" .-> C
+  J -. "tests, CI" .-> FK

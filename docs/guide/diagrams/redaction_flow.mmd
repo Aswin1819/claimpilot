@@ -1,0 +1,20 @@
+flowchart TB
+  subgraph IN["Patient data on the server"]
+    direction LR
+    A["Patient resource<br/>name, address, phone,<br/>SSN, MRN, birth date"]
+    F["Clinical fact<br/>Observation/9f3c...<br/>2025-08-26"]
+  end
+  A -->|never sent| Z["Stays on the server"]
+  A --> B["Age + sex<br/>(90 or older if over 89)"]
+  F --> G["Alias: E115"]
+  F --> H["Date: day -1"]
+  F --> I["Scrub text: names, ids,<br/>phones, emails, URLs, dates"]
+  B --> J["Outgoing prompt"]
+  G --> J
+  H --> J
+  I --> J
+  J --> K{"Guard scans the exact text<br/>for every known identifier"}
+  K -- "found" --> L["PHILeakError<br/>fail closed"]
+  K -- "clean" --> M["Send to the model"]
+  M --> N["Answer cites E115"]
+  N --> O["Server maps E115 back<br/>to Observation/9f3c..."]

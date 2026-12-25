@@ -1,0 +1,25 @@
+sequenceDiagram
+  autonumber
+  actor N as Nurse (web app)
+  participant A as API
+  participant E as Engine
+  participant X as Redaction
+  participant J as Judge
+  participant D as Database
+  N->>A: POST /api/requests
+  A->>D: save request, audit
+  A->>E: review(patient, service, date)
+  Note over E: load facts up to the request date
+  loop each criterion, in parallel
+    Note over E: search clauses (top 3)<br/>search facts (top 12 + keywords)
+    E->>X: build prompt
+    Note over X: aliases, day offsets, scrub<br/>guard: block if PHI left
+    X->>J: criterion, C1..C3, E1..En
+    J-->>E: status, cited ids, rationale
+    Note over E: check citations,<br/>downgrade if invalid
+  end
+  E-->>A: recommendation + results
+  A->>D: save, audit (prompt hashes)
+  A-->>N: show side by side
+  N->>A: POST .../decision (+ reason)
+  A->>D: save decision, audit

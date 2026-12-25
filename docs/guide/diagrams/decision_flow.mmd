@@ -1,0 +1,15 @@
+flowchart TD
+  A["All criterion results"] --> B{"Any required criterion<br/>not_met?"}
+  B -- yes --> C["likely_deny"]
+  B -- no --> D{"All required<br/>criteria met?"}
+  D -- yes --> E["likely_approve"]
+  D -- no --> F["needs_more_info"]
+  C --> G["Nurse reviews evidence and clauses"]
+  E --> G
+  F --> G
+  G --> H{"Decision"}
+  H -- "approve / pend<br/>matching the AI" --> I["Saved, no reason needed"]
+  H -- "differs from the AI" --> J{"Reason of 10+ chars?"}
+  H -- deny --> J
+  J -- no --> K["Rejected with 422:<br/>reason required"]
+  J -- yes --> L["Saved. Audit:<br/>reviewer.override or reviewer.decision"]

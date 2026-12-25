@@ -1,0 +1,8 @@
+{
+  "name": "claimpilot-guide",
+  "private": true,
+  "description": "Tooling to render the learning guide's Mermaid diagrams to SVG",
+  "devDependencies": {
+    "@mermaid-js/mermaid-cli": "^11.4.0"
+  }
+}
