@@ -1,0 +1,7 @@
+flowchart TD
+  A["Maya picks Expedited"] --> B{"Reason of<br/>10+ characters?"}
+  B -- no --> C["Submit blocked"]
+  B -- yes --> D["AI: 3 of 3 met<br/>likely approve"]
+  D --> E["Due in 72 h,<br/>top of the queue"]
+  A2["Maya submits again"] --> F["409: already open,<br/>link to request #3"]
+  E --> G["Nurse approves<br/>(the AI never does)"]

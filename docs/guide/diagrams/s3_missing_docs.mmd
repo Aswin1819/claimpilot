@@ -1,0 +1,15 @@
+sequenceDiagram
+  actor M as Maya (intake)
+  participant API
+  participant AI as Claude
+  actor N as Nurse
+  M->>API: submit CPAP (15,861 record entries)
+  API->>AI: 5 criteria, 752 redacted facts
+  AI-->>API: answer, then temp-folder error (bug 1)
+  API-->>M: saved as "review failed"
+  N->>API: Run the review again
+  API->>AI: 5 criteria
+  AI-->>API: 2 met, 3 insufficient
+  N->>API: deny
+  API-->>N: 403, only a physician can deny
+  N->>API: pend, ask for the sleep study

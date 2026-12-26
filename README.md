@@ -14,7 +14,7 @@ ClaimPilot does the reading and leaves the judgement to the nurse. For a request
 - checks each criterion on its own,
 - shows **the exact patient record and the exact policy clause side by side** for every check.
 
-When the record cannot settle a criterion, it says *insufficient evidence* instead of guessing. The output is *likely approve / needs more info / likely deny*. The nurse approves, denies or pends. Overrides and denials need a written reason, and everything lands in a tamper-evident audit log. See [CUSTOMER_BRIEF.md](CUSTOMER_BRIEF.md) for the user, the buyer and the success metric (median handling time -40%, with the appeal-overturn rate flat or lower).
+When the record cannot settle a criterion, it says *insufficient evidence* instead of guessing. The output is *likely approve / needs more info / likely deny*. A nurse approves or pends; only a physician can deny, and nobody decides their own submission. Overrides and denials need a written reason, and everything lands in a tamper-evident audit log. Expedited requests are due in 72 hours and standard ones in 7 days (CMS-0057-F), duplicates are refused, resubmissions link to the denial, and a payer policy change is flagged on every open request. See [CUSTOMER_BRIEF.md](CUSTOMER_BRIEF.md) for the user, the buyer and the success metric (median handling time -40%, with the appeal-overturn rate flat or lower).
 
 ## Architecture
 
@@ -35,7 +35,7 @@ request ──► FHIR facts (dated ≤ request) ──► per criterion:
 | Judge | Claude: the local Claude Code CLI (`claude_code`) or the Claude API (`anthropic`); an offline `fake` judge for tests and CI |
 | Safety | PHI redaction with a fail-closed guard on every outgoing prompt; citations checked against what the model was shown; audit log hash-chained under a lock |
 | UI | Next.js 16, React 19, Tailwind v4 design tokens (teal accent, light and dark), Radix primitives, lucide icons |
-| Quality | pytest (82 tests), ruff, ESLint, Prettier, an eval gate in CI |
+| Quality | pytest (109 tests), ruff, ESLint, Prettier, an eval gate in CI; 8 real-world scenarios run end to end ([docs/scenarios.md](docs/scenarios.md)) |
 
 **Real data:** 4 CMS National Coverage Determinations fetched from the public Medicare Coverage Database API (CPAP 240.4, Home Oxygen 240.2, Bariatric Surgery 100.1, LDCT Lung Screening 210.14), and 32 patients from the published Synthea FHIR R4 sample.
 
@@ -130,7 +130,7 @@ If the CLI reports an error (for example an expired login or a usage limit), the
 ### Tests, lint, evals, data
 
 ```
-cd backend && .venv\Scripts\python -m pytest -q          # 82 tests, offline
+cd backend && .venv\Scripts\python -m pytest -q          # 109 tests, offline
 ruff check . && ruff format --check .                    # Python lint + format (config: ruff.toml)
 cd web && npm run lint && npm run typecheck && npm run format:check
 python evals/run_evals.py --judge fake --gate            # what CI runs
@@ -145,19 +145,20 @@ python scripts/fetch_data.py                             # re-download raw Synth
 
 - **PHI never leaves in a prompt.** Patient and resource ids become aliases (`E1`, `E2`…), dates become day offsets, ages follow Safe Harbor, and names, addresses, phone numbers and identifiers are scrubbed. A fail-closed guard scans the patient-facts section of every outgoing prompt (identifiers plus SSN, phone, email, ZIP+4 and date patterns). It blocks the call, with a `llm.blocked_phi` audit event, if anything slips through.
 - **Citations are checked.** A verdict may only cite facts and clauses the model was actually shown. Anything else is dropped, and an uncited verdict becomes *insufficient*.
-- **The audit log is tamper-evident.** Every event stores the hash of the one before it. Writes are serialized (a process lock, plus a Postgres advisory lock), so concurrent requests cannot fork the chain. `/api/audit/verify` re-checks the whole chain.
-- **Input validation.** Patient ids are restricted to a safe pattern (no path traversal), reviewer names and reasons are trimmed and required, and a decided request cannot be decided again (409).
-- **Demo limitation: no authentication.** Anyone who can reach the API can submit, view and decide requests, and the reviewer name is self-reported. A real deployment needs SSO with role-based access (reviewer, supervisor), TLS and a BAA-covered model endpoint.
+- **The audit log is tamper-evident.** Every event stores the hash of the one before it. Writes are serialized (a process lock, plus a Postgres advisory lock), so concurrent requests cannot fork the chain. `/api/audit/verify` re-checks the whole chain and returns the head hash; keep that hash elsewhere and pass it back as `pinned_head` to detect deleted newest rows. Only the compliance role can read the full log.
+- **Input validation.** Patient ids are restricted to a safe pattern (no path traversal), reasons are trimmed, request dates cannot be in the future, and a decided request cannot be decided again (409).
+- **Roles are enforced on the server; sign-in is a demo.** Four roles (intake, nurse, physician, compliance) decide who may submit, approve, deny and read the audit log, and the recorded reviewer is always the signed-in user. But the identity comes from two headers set by the user picker, so anyone who can reach the API can claim any role. A real deployment needs SSO, TLS and a BAA-covered model endpoint (DECISIONS.md D16).
 
 ## Verified on the build machine
 
-- `pytest`: 82 passed. Coverage includes:
+- `pytest`: 109 passed. Coverage includes:
   - the `claude_code` judge with a stand-in CLI;
   - redaction, including an end-to-end "no identifier in any outgoing prompt" check for 12 patients × 4 services;
   - short-name scrubbing, and the guard on phone and date patterns;
   - citations limited to shown aliases;
   - path-traversal ids and API rules;
-  - audit tamper detection and concurrent audit writers;
+  - audit tamper detection, truncation against a pinned head, and concurrent audit writers;
+  - role boundaries, duplicate and concurrent submissions, resubmissions, policy changes, malformed FHIR, LLM timeouts (`tests/test_real_world.py`);
   - frozen labels.
 - `ruff check` and `ruff format --check` clean. ESLint, `tsc --noEmit`, Prettier and `npm run build` clean.
 - Eval gate passed (fake judge). Ablation: hash / bge-small / bge-small + reranker all reach 100% clause recall@3.
@@ -168,6 +169,7 @@ python scripts/fetch_data.py                             # re-download raw Synth
   - an override with a reason is recorded;
   - the audit page shows the chain verified.
   - Three live requests (bariatric → needs more info, oxygen → likely deny, oxygen → likely approve) all matched their gold labels.
+- Real-world scenario pass (2026-12-26): 8 scenarios through the API and the web app as four users, 3 with real Claude (11 of 11 criteria matched the gold labels). It found 3 bugs, all fixed with tests: a Windows temp-folder error that discarded good answers, status codes shown as "unrecognized code", and criterion checklists that went stale when a policy changed. See [docs/scenarios.md](docs/scenarios.md) and [docs/edge-cases.md](docs/edge-cases.md).
 - Real Claude eval (2026-12-25): 44 calls on Claude Opus, all valid JSON, 0 errors. Numbers above.
 
 **Not verified:** `docker compose up` (Docker engine not available during this run), the full 151-check set on real Claude (capped at 50 calls per run on purpose), the `anthropic` API judge (no API key).
@@ -183,6 +185,7 @@ python scripts/fetch_data.py                             # re-download raw Synth
 | `data/policies/`, `data/patients/` | processed NCDs and slimmed Synthea bundles (committed) |
 | `scripts/` | data fetch/prepare, Postgres verification |
 | `docs/guide/claimpilot-guide.pdf` | the whole project as one learning guide, with diagrams. Rebuild: `cd docs/guide; npm install; python build.py` |
+| `docs/scenarios.md` · `docs/edge-cases.md` | the real-world scenarios and every edge case tried |
 | `docs/images/` | screenshots |
 | `DECISIONS.md` · `LEARNING.md` · `CUSTOMER_BRIEF.md` | why, how to learn it, who it's for |
 

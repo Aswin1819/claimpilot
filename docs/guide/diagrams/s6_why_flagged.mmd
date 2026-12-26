@@ -1,0 +1,6 @@
+flowchart TD
+  A["Physician calls:<br/>why flagged?"] --> B["Nurse opens<br/>the request"]
+  B --> C["Criterion 1 not met:<br/>6 lab results +<br/>NCD 240.2 §B.1"]
+  C --> D{"Nurse may deny?"}
+  D -- no --> E["Pend with<br/>the explanation"]
+  E --> F["Medical director<br/>denies, with a reason"]

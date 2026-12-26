@@ -1,0 +1,8 @@
+flowchart TD
+  A["Maya submits<br/>lumbar MRI"] --> B{"Policy for<br/>this service?"}
+  B -- yes --> C["Normal review"]
+  B -- no --> D["422: no coverage policy.<br/>Route to manual review"]
+  A --> E{"Request date<br/>in the future?"}
+  E -- yes --> F["422"]
+  A --> G{"Patient exists?"}
+  G -- no --> H["404"]

@@ -96,6 +96,7 @@ figure { margin: 4mm 0 5mm; text-align: center; page-break-inside: avoid; }
 figure img { max-width: 100%; max-height: 205mm; }
 figure img.w85 { max-width: 85%; }
 figure img.half { max-width: 72%; max-height: 190mm; }
+figure img.flow { max-width: 78%; max-height: 105mm; }
 figcaption { font-size: 9pt; color: #555; margin-top: 2mm; font-style: italic; }
 """
 

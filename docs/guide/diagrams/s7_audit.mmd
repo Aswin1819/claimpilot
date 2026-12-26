@@ -1,0 +1,7 @@
+flowchart TD
+  A["Compliance reads<br/>the full log"] --> B["Who saw what:<br/>person + role per view"]
+  A --> C["Verify chain:<br/>valid, note head hash"]
+  C --> D["Row edited in the DB"] --> E["Invalid at that row"]
+  C --> F["Newest row deleted"] --> G["Plain verify: still valid"]
+  F --> H["Check the noted head hash"] --> I["Invalid: hash missing,<br/>rows were removed"]
+  J["Nurse, physician, intake"] --> K["403 on the full log"]

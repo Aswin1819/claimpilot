@@ -1,0 +1,6 @@
+flowchart TD
+  A["AI: likely deny<br/>(BMI under 35)"] --> B["Physician denies<br/>with a reason"]
+  B --> C["Resubmit with new<br/>documentation"]
+  C --> D["New request<br/>resubmission_of = 5"]
+  D --> E["Reviewer sees the<br/>earlier denial and reason"]
+  X["Resubmission pointing at<br/>an approved request"] --> Y["422"]

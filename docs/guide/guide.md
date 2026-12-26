@@ -113,6 +113,8 @@ Each service has a fixed list of criteria, written by reading the NCD. In total 
 
 Note what is *not* in the checklist: which clause backs each criterion. That is found by search at run time and cited. So search really is tested, and the eval measures it.
 
+**But thresholds do not update themselves.** "AHI at least 15" is copied from the policy into the question by a person. If the payer lowers it to 10, search finds the new clause, but the question still says 15. So each checklist records the policy edition it was written from (`CHECKLIST_WRITTEN_FOR`: version plus a hash of the text). When the policy in force is different, every request of that service shows a warning, and a test fails until someone re-reads the policy and updates the checklist. The scenario run found this gap (chapter 8, S8).
+
 ## 4.4 Hybrid search (`retrieval.py`)
 
 Two search methods are combined, because each fails differently:
@@ -185,24 +187,36 @@ The overall rule is simple and visible: any required criterion *not met* gives *
 
 Five tables: requests, recommendations, reviewer decisions, audit events, policy chunks.
 
-The **audit log** is append-only, and each event stores the SHA-256 hash of the previous one. Writes are serialized (a process lock, plus a Postgres advisory lock), so two requests at once cannot both link to the same previous event and fork the chain; a test runs 24 writes on 8 threads to prove it. Change or delete any past event and the chain breaks. `GET /api/audit/verify` reports where. A test edits one row on purpose to prove this works. Logged events include: request submitted, recommendation created (with prompt hashes), request viewed (looking at health data must be logged too), decision, override, and a blocked PHI leak.
+The **audit log** is append-only, and each event stores the SHA-256 hash of the previous one. Writes are serialized (a process lock, plus a Postgres advisory lock), so two requests at once cannot both link to the same previous event and fork the chain; a test runs 24 writes on 8 threads to prove it. Change or delete any past event and the chain breaks. `GET /api/audit/verify` reports where. A test edits one row on purpose to prove this works. One thing a chain cannot see is the *newest* rows being deleted: what is left still verifies. So verify also returns the latest hash (the "head"). Compliance keeps it somewhere else, a ticket or an email, and later passes it back as `pinned_head`; if that hash is no longer in the chain, rows were removed. Logged events include: request submitted, recommendation created (with prompt hashes), request viewed (looking at health data must be logged too), decision, override, and a blocked PHI leak.
 
 On **Postgres**, policy chunk vectors live in a `vector(384)` column, and the vector half of policy search runs inside the database (`ORDER BY embedding <=> query`). On SQLite, the same search runs in Python with numpy. A script checks that both return the same top clauses.
 
 ## 4.9 The API and the reviewer rules (`api.py`)
 
-The API is small: services, patients, policies, requests, decisions, audit. Two rules live here because they are business rules, not UI rules:
+The API is small: services, patients, policies, requests, decisions, audit, re-run. The business rules live here, not in the UI, so nobody can skip them by calling the API directly.
 
-- **Overriding the AI needs a reason** of at least 10 characters.
-- **Every denial needs a written reason.** Medicare requires specific denial reasons.
+**Who may do what.** Every call (except health, services and policies) names a user and a role:
 
-If either is missing, the API answers `422` with a clear message. The UI shows it. A few more guards live here too: patient ids must match a safe pattern (no `../` path tricks), a blank reviewer name is rejected, and a request that already has a final decision answers `409`. The request and its "submitted" audit event are saved *before* the AI review runs, so a failed review still leaves a record (`review_failed`, plus an audit event saying why).
+| Role | May | May not |
+|---|---|---|
+| Intake coordinator | submit, resubmit, read the queue | decide; read the audit log |
+| Nurse reviewer | approve, pend, re-run a review, read one request's audit trail | deny |
+| Physician | all of the above, and deny | |
+| Compliance officer | read everything, the full audit log and chain verification | submit or decide |
 
-There is **no login** in this demo: anyone who can reach the API can use it, and the reviewer name is self-reported. A real deployment needs SSO with roles, TLS and a BAA-covered model endpoint.
+Nobody decides a request they submitted, and the reviewer recorded is always the signed-in user. Missing identity gives `401`, a forbidden action `403` with a message that says what to do instead ("pend it and send it to the medical director").
+
+**Decision rules.** Overriding the AI needs a reason of at least 10 characters, and every denial needs a written reason (Medicare requires specific denial reasons). Missing reason: `422`. A request that already has a final decision: `409`.
+
+**Intake rules.** A service with no policy (such as lumbar MRI) gets `422` and "route this request to the manual review queue". A request date in the future gets `422`. An expedited request needs a reason and is due in 72 hours; a standard one in 7 days (CMS-0057-F). A second open request for the same patient and service gets `409` with the open request's number; the check runs under the same lock as the audit log, so two clicks at once still make one request. A resubmission must point at a denied request for the same patient and service.
+
+**Policy changes.** Each review stores the policy edition it used. If the policy in force is different, the request says so, and `POST /api/requests/{id}/rereview` runs the review again on the current text (it also retries a failed review). The request is saved *before* the AI review runs, so a failed review still leaves a record (`review_failed`, plus an audit event saying why).
+
+**Sign-in is a demo.** The user and role come from two headers set by the user picker in the web app. Anyone who can reach the API can claim any role. A real deployment needs SSO, TLS and a BAA-covered model endpoint.
 
 ## 4.10 The web app (`web/`)
 
-Four pages: **Queue** (all requests), **New request** (intake, with a patient summary and the checklist that will be applied), **Review** (the criterion cards with evidence and clauses side by side, the reviewer form, and that request's audit trail), and **Audit** (all events and the chain status).
+A **user picker** in the header switches between the four demo users; buttons a role may not use are hidden or greyed out with a reason. Four pages: **Queue** (open requests first, expedited at the top, then by deadline), **New request** (intake, with a patient summary and the checklist that will be applied), **Review** (the criterion cards with evidence and clauses side by side, the reviewer form, and that request's audit trail), and **Audit** (all events and the chain status).
 
 All API calls and types are in one file, `web/lib/api.ts`, so you can learn the contract in one place. Status is shown with an icon and words, not only color.
 
@@ -256,7 +270,7 @@ This file is written but has **not been run yet**, because the Docker engine was
 
 ```
 cd backend
-.venv\Scripts\python -m pytest -q        # 82 tests, all offline
+.venv\Scripts\python -m pytest -q        # 109 tests, all offline
 ```
 
 They cover redaction (including the end-to-end "no identifier in any prompt" test and short names), chunking, search, citation downgrade and shown-alias checks, the recommendation rule, the API's reviewer rules and input guards, audit tamper detection, concurrent audit writes, and a check that the frozen eval labels still match the labelling rules.
@@ -335,21 +349,113 @@ All 44 answers were valid JSON on the first try, so no retries were needed. The 
 
 **Small numbers.** With 151 checks, one flipped answer moves accuracy by about 0.7 points. On the 44-check subset it moves it by about 2.3 points. Treat small differences as noise.
 
-# 8. What is stubbed, and why
+# 8. Real-world scenarios
+
+Unit tests prove that each piece works. They do not prove that a clinic's team could use the whole thing on a normal Tuesday. So the project was run through eight situations a prior-auth team really meets, end to end. Each one went through the API and the web app in Chrome, signed in as the four demo users. Three used real Claude, and five used the offline judge, because they test the workflow, not the model.
+
+**The team.** Maya Chen is the intake coordinator: she submits requests. J. Rivera, RN, is the nurse reviewer: she approves or pends. Dr. A. Okafor is the medical director: he can also deny. S. Patel is the compliance officer: she reads everything and changes nothing. The full table is in section 4.9.
+
+**What came out of it.** Real Claude matched the hand-made gold labels on 11 of 11 criteria. The run found **3 bugs**, and all three are fixed, each with a regression test:
+
+1. On Windows, Claude's answer was thrown away because its temporary folder was still locked (S3).
+2. Condition statuses showed as "unrecognized code condition-clinical active" (seen in the web app in S4).
+3. After a policy change, the criterion checklist still asked about the old threshold (S8).
+
+The full write-up is `docs/scenarios.md`.
+
+## S1. A routine CPAP request
+
+Maya submits CPAP for a patient whose record has the diagnosis and a sleep study, but no AHI value and no education note. The AI marks those two *insufficient*, so the result is **needs more info**. That tells the nurse what to ask the provider for. All five criteria match the gold labels.
+
+<figure><img src="diagrams/s1_routine.svg" alt="Routine request flow" class="flow"><figcaption>Figure 8. A routine request: checked, reviewed, queued with a 7-day deadline.</figcaption></figure>
+
+## S2. A lumbar MRI: a service with no policy
+
+MRI is one of the most common prior-auth requests, but its rules sit in licensed LCDs, so ClaimPilot has no MRI policy. The right answer is not to guess. The API refuses with a message that says where the request should go: *"Route this request to the manual review queue."* A future request date and an unknown patient are refused too.
+
+<figure><img src="diagrams/s2_mri.svg" alt="Intake checks" class="flow"><figcaption>Figure 9. Intake checks that run before any AI call.</figcaption></figure>
+
+## S3. The nurse, a huge record and missing documents (real Claude)
+
+The patient's record has 15,861 entries and no sleep study. The first try failed: Claude answered, but Windows still had its temp folder open, and deleting the folder crashed the request. That was **bug 1**. Now the cleanup error is ignored. The request was kept as *review failed*, and "Run the review again" worked. ClaimPilot kept only the 752 entries that matter, and the review took 64 s. Diagnosis met; sleep test, AHI and education *insufficient*. The nurse tried to deny and got a clear refusal: only a physician can deny. She pended it and asked for the sleep study.
+
+<figure><img src="diagrams/s3_missing_docs.svg" alt="Sequence of the missing-documents scenario" class="w85"><figcaption>Figure 10. A failed review is not lost: it can be run again.</figcaption></figure>
+
+## S4. Expedited oxygen after a hospital discharge (real Claude)
+
+The patient went home after COVID-19 pneumonia with a resting oxygen saturation of 83%. In the form, Maya chose *Expedited*, and the form asked "Why it cannot wait". The AI found all three criteria met in 9.7 s, so the result is **likely approve**. The request jumped to the top of the queue with a 72-hour deadline. When Maya pressed Submit again, the form said "This request is already open" and linked to it. The nurse approved. Note that the AI approved nothing: the request waited until a person decided.
+
+<figure><img src="diagrams/s4_expedited.svg" alt="Expedited request flow" class="flow"><figcaption>Figure 11. Expedited requests need a reason, get a 72-hour deadline and cannot be duplicated.</figcaption></figure>
+
+## S5. Resubmission after a denial
+
+A bariatric request is denied because the BMI is under 35. Later the provider sends new records. The denied request has a "Resubmit with new documentation" button. The new request is linked to the old one, so the next reviewer sees the earlier reason and who gave it. A "resubmission" that points at an approved request is refused.
+
+<figure><img src="diagrams/s5_resubmission.svg" alt="Resubmission flow" class="flow"><figcaption>Figure 12. A resubmission carries the history of the denial.</figcaption></figure>
+
+## S6. "Why was this flagged?" (real Claude)
+
+The ordering physician phones to ask why home oxygen was flagged. The nurse can answer from one screen. Criterion 1 is *not met*, and the card says why: the arterial PO2 is 85 to 97 and the saturation 90%, both above the limits, *"and the only lower PO2 (44.09) is venous, not arterial"*. It cites the six lab results and the exact policy clause. The nurse cannot deny, so she pends it with that explanation, and the medical director denies with a written reason.
+
+<figure><img src="diagrams/s6_why_flagged.svg" alt="Escalation flow" class="flow"><figcaption>Figure 13. The evidence is on screen, and the denial goes to a physician.</figcaption></figure>
+
+## S7. The compliance audit
+
+The compliance officer asks two things: who looked at these patients, and can the log be trusted? Only her role can open the full log; the others get a refusal. Every view shows the person and the role. Then the test: one row edited directly in the database, and verification points at that exact row. One row deleted from the end, and plain verification still says "valid", which is the known limit of a hash chain. But the head hash she noted earlier is no longer in the chain, so the deletion is caught. No patient name appears in the audit log or in the server logs.
+
+<figure><img src="diagrams/s7_audit.svg" alt="Audit checks" class="flow"><figcaption>Figure 14. Editing a row and deleting the newest rows are both detected.</figcaption></figure>
+
+## S8. The payer changed the policy mid-month
+
+On 15 December the payer publishes CPAP version 4, which lowers the AHI threshold from 15 to 10. Open requests that were reviewed on version 3 now show "The payer policy changed after this review" and offer a re-run. The audit records both versions. Decided requests are left alone.
+
+The re-run cited the new clause, but it still asked "AHI at least **15**?" because the question comes from the hand-written checklist. That was **bug 3**. Now each checklist knows which policy edition it was written from. Every affected request warns "The criterion checklist is older than the policy", and a test fails until a person updates it.
+
+<figure><img src="diagrams/s8_policy_change.svg" alt="Policy change flow" class="flow"><figcaption>Figure 15. A policy change is flagged on open requests and on the checklist.</figcaption></figure>
+
+<div style="page-break-before: always"></div>
+
+## Edge cases in plain English
+
+The full table, with the commit for each fix, is in `docs/edge-cases.md`. In short:
+
+| If this happens… | ClaimPilot… |
+|---|---|
+| The record lacks the evidence | says *insufficient* and recommends *needs more info*; it never guesses |
+| Two records disagree | keeps both, with dates, for the reviewer |
+| A record was entered in error or has no value | ignores it |
+| A code has no description | shows the raw code instead of dropping it |
+| The patient file is broken | answers "patient not found", not a crash |
+| The record is huge | keeps the relevant entries; every prompt stays small |
+| The service has no policy | refuses and sends it to manual review |
+| The policy says no | recommends *likely deny*; a physician decides |
+| The policy changes | flags open requests, re-runs on request, audits both versions, warns about the checklist |
+| The prompt would contain a name, phone or date | redacts it, and blocks the call if anything slips through |
+| Someone submits twice | refuses the second and links to the first, even for two clicks at once |
+| The model times out or answers badly | saves the request as *review failed* or marks the criterion *insufficient*; it can be run again |
+| The model cites something it was not shown | drops the citation; the criterion becomes *insufficient* |
+| A nurse tries to deny, or anyone decides their own request | refuses, and says who can |
+| Someone edits or deletes audit rows | verification finds it (deleted newest rows need the noted head hash) |
+| The AI says *likely approve* | still waits for a person; the AI never decides |
+
+Two things are still open: a reviewer could type a patient's name into a decision reason, and the system keeps only the policy edition in force, not every edition with its dates.
+
+# 9. What is stubbed, and why
 
 | Not done or not verified | Why | What it would take |
 |---|---|---|
 | Real Claude on the full 151 checks | Runs are capped at 50 calls on a shared subscription; there is no API key yet | An API key, then `--judge anthropic`, or raise `--max-calls` |
-| `docker compose up` | Docker engine not available during the build | Run it once; Postgres itself was checked with `pgserver` |
 | Refusal fallback in the API call | Could not test it without a key | Add the server-side fallback option and test |
 | Local policies (LCDs) | Needs accepting the AMA CPT license | The user accepts it in the CMS API |
-| Login and roles | Out of scope for a demo | SSO and role-based access |
+| Real sign-in | Out of scope for a demo; roles are enforced, identity is a header | SSO (OIDC) feeding the same role checks |
+| PHI typed into a decision reason | Found in the edge-case pass | Run the redaction scrubber on reasons |
+| Choosing a policy edition by request date | Only the edition in force is kept | Keep every edition with its dates |
 | EHR integration, fax intake | Out of scope | FHIR APIs (Da Vinci PAS/CRD/DTR), OCR |
 | UI warning for downgraded verdicts seen in the browser | The fake judge never triggers it in the UI | The behaviour is unit-tested in the API |
 
 Some data is missing in Synthea itself: no sleep-study AHI values, no pack-years, no CPAP education notes. So 78 of 151 labels are *insufficient*, and only 7 of 39 cases are *likely approve*. Real prior-auth requests are often missing the same things.
 
-# 9. Talking about it in an FDE interview
+# 10. Talking about it in an FDE interview
 
 **"What does it do, in one sentence?"**
 It checks a prior-auth request against the real Medicare policy, criterion by criterion, and shows the patient record and the policy clause side by side, so a nurse decides faster and can defend the decision.
@@ -378,7 +484,7 @@ That the eval can be wrong too. Claude's first faithfulness score was 41%, becau
 **"What was hardest?"**
 The labels. The first COVID rule missed Synthea's name for COVID ("disease caused by severe acute respiratory syndrome coronavirus 2"). I found it by checking cases by hand. Gold labels need the same care as code.
 
-# 10. Exercises
+# 11. Exercises
 
 ## Rebuild a module without AI
 
@@ -410,16 +516,19 @@ Pick one. Delete the function bodies, rewrite them from the docstrings, and make
 | File | What to look for |
 |---|---|
 | `backend/claimpilot/fhir.py` | `facts_from_bundle`, `Fact` |
-| `backend/claimpilot/policies.py` | `_NCDParser`, `chunk_policy` |
-| `backend/claimpilot/criteria.py` | `CRITERIA` |
+| `backend/claimpilot/policies.py` | `_NCDParser`, `chunk_policy`, `policy_version` |
+| `backend/claimpilot/criteria.py` | `CRITERIA`, `CHECKLIST_WRITTEN_FOR` |
 | `backend/claimpilot/retrieval.py` | `BM25`, `rrf`, `HybridIndex.search` |
 | `backend/claimpilot/redaction.py` | `RedactionContext`, `assert_no_phi` |
 | `backend/claimpilot/llm.py` | `SYSTEM_PROMPT`, `AnthropicJudge`, `FakeJudge` |
 | `backend/claimpilot/engine.py` | `check_criterion`, `aggregate`, `review` |
 | `backend/claimpilot/store.py` | `audit`, `verify_audit_chain`, `pg_dense_search` |
-| `backend/claimpilot/api.py` | `create_request`, `decide` |
+| `backend/claimpilot/api.py` | `current_user`, `require`, `create_request`, `decide`, `rereview` |
+| `backend/tests/test_real_world.py` | one test per real-world edge case |
 | `evals/build_cases.py` | `label_case` (the gold rules) |
 | `evals/run_evals.py` | `score` (the metrics) |
 | `web/lib/api.ts` | the whole API contract in TypeScript |
+| `web/lib/identity.ts` | the demo users and what each role may do |
+| `docs/scenarios.md`, `docs/edge-cases.md` | the scenario runs and the edge-case table |
 | `web/components/ui/` | the design-system primitives (button, card, badge, alert, fields) |
 | `web/app/globals.css` | the design tokens for light and dark |

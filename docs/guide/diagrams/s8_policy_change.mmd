@@ -1,0 +1,8 @@
+flowchart TD
+  A["Payer publishes CPAP v4<br/>(AHI 15 to 10)"] --> B["New policy file deployed"]
+  B --> C{"Open request<br/>reviewed on v3?"}
+  C -- yes --> D["Banner + Run the review again"]
+  C -- "no, decided" --> E["Left alone"]
+  D --> F["Re-run on v4,<br/>audit records v3 and v4"]
+  B --> G{"Checklist written<br/>for v4?"}
+  G -- no --> H["Banner: checklist older<br/>than the policy (bug 3)"]

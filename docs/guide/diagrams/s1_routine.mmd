@@ -1,0 +1,6 @@
+flowchart TD
+  A["Maya submits<br/>CPAP request"] --> B["API checks<br/>patient, date, duplicates"]
+  B --> C["AI checks 5 criteria"]
+  C --> D["3 met<br/>2 insufficient"]
+  D --> E["needs more info"]
+  E --> F["Nurse's queue,<br/>due in 7 days"]
