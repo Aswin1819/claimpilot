@@ -55,6 +55,11 @@ class PriorAuthRequest(Base):
         String(32), default="pending_review"
     )  # pending_review | pended | decided | review_failed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # standard: decide within 7 calendar days; expedited: within 72 hours (CMS-0057-F timeframes)
+    priority: Mapped[str] = mapped_column(String(16), default="standard")
+    expedite_reason: Mapped[str] = mapped_column(Text, default="")
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resubmission_of: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Recommendation(Base):
@@ -121,9 +126,34 @@ def init_db(engine: Engine | None = None) -> None:
         with engine.begin() as conn:
             conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.create_all(engine)
+    _add_missing_columns(engine)
     if is_postgres(engine):
         with engine.begin() as conn:  # embedding column added outside the ORM so SQLite needs no pgvector
             conn.execute(text(f"ALTER TABLE policy_chunks ADD COLUMN IF NOT EXISTS embedding vector({EMBED_DIM})"))
+
+
+# Columns added after the first release. create_all() never alters an existing table, so a
+# database made by an older version gets them here (a minimal migration; no Alembic needed yet).
+_LATER_COLUMNS = {
+    "prior_auth_requests": {
+        "priority": "VARCHAR(16) NOT NULL DEFAULT 'standard'",
+        "expedite_reason": "TEXT NOT NULL DEFAULT ''",
+        "due_at": "TIMESTAMP WITH TIME ZONE",
+        "resubmission_of": "INTEGER",
+    },
+}
+
+
+def _add_missing_columns(engine: Engine) -> None:
+    from sqlalchemy import inspect
+
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, cols in _LATER_COLUMNS.items():
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, ddl in cols.items():
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
 
 
 def session_factory(engine: Engine | None = None) -> sessionmaker[Session]:
@@ -159,6 +189,12 @@ def _acquire_audit_lock(session: Session) -> None:
         session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _AUDIT_ADVISORY_KEY})
 
 
+def hold_write_lock(session: Session) -> None:
+    """Take the audit-chain lock early, to make a check-then-insert atomic (for example "is there
+    already an open request for this patient?" followed by the insert). Released at commit."""
+    _acquire_audit_lock(session)
+
+
 def audit(
     session: Session, actor: str, action: str, request_id: int | None = None, details: dict | None = None
 ) -> AuditEvent:
@@ -182,18 +218,31 @@ def audit(
     return ev
 
 
-def verify_audit_chain(session: Session) -> dict:
+def verify_audit_chain(session: Session, pinned_head: str | None = None) -> dict:
+    """Walk the chain from the first event. An edited or deleted row breaks it at that point.
+
+    A chain alone cannot show that its newest rows were cut off (the shorter chain is still
+    valid), or that someone with database access rewrote every hash. So the result also gives
+    `head_hash`: compliance writes it down somewhere the database cannot reach (a ticket, a
+    WORM bucket, a signed email). Passing a recorded head back as `pinned_head` checks that the
+    chain still contains it.
+    """
     prev = "0" * 64
     n = 0
+    seen_pin = pinned_head is None
     for ev in session.execute(select(AuditEvent).order_by(AuditEvent.id)).scalars():
         ts = (ev.ts if ev.ts.tzinfo else ev.ts.replace(tzinfo=UTC)).astimezone(
             UTC
         )  # SQLite drops tzinfo; Postgres may return another zone
         expected = _event_hash(prev, ts, ev.actor, ev.action, ev.request_id, ev.details)
         if ev.prev_hash != prev or ev.hash != expected:
-            return {"valid": False, "events_checked": n, "broken_at_event_id": ev.id}
+            return {"valid": False, "events_checked": n, "broken_at_event_id": ev.id, "head_hash": prev}
         prev, n = ev.hash, n + 1
-    return {"valid": True, "events_checked": n, "broken_at_event_id": None}
+        seen_pin = seen_pin or ev.hash == pinned_head
+    out = {"valid": seen_pin, "events_checked": n, "broken_at_event_id": None, "head_hash": prev}
+    if not seen_pin:
+        out["problem"] = "the pinned head hash is not in the chain: events were removed or rewritten"
+    return out
 
 
 # --------------------------------------------------------------------------- policy chunks + pgvector

@@ -31,7 +31,7 @@ from .config import settings
 from .criteria import Criterion, criteria_for
 from .fhir import Fact, PatientRecord, load_patient
 from .llm import SYSTEM_PROMPT, Judge, JudgeInput, Verdict, get_judge, render_prompt
-from .policies import Clause, load_policies
+from .policies import Clause, load_policies, policy_version
 from .redaction import RedactionContext, demographics_line
 from .retrieval import HybridIndex, get_embedder, get_reranker
 
@@ -275,7 +275,12 @@ def review(patient_id: str, service: str, request_date: date, judge: Judge | Non
         "patient_id": patient_id,
         "service": service,
         "request_date": request_date.isoformat(),
-        "policy": {"id": policy["document_display_id"], "title": policy["title"], "url": policy["source_url"]},
+        "policy": {
+            "id": policy["document_display_id"],
+            "title": policy["title"],
+            "url": policy["source_url"],
+            **policy_version(service),
+        },
         "recommendation": aggregate(results),
         "criteria": results,
         "judge": judge.name,

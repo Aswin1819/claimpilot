@@ -6,8 +6,9 @@ Why a curated checklist instead of asking the LLM to "read the policy and decide
   * A fixed checklist makes results comparable across requests and measurable in evals
     (criterion-level accuracy needs stable criterion ids).
   * The checklist says WHAT to check. Which policy clause backs each check is still found
-    by retrieval at run time and cited, so a policy update (new clause text) flows through
-    without code changes, and the eval measures whether retrieval finds the right clause.
+    by retrieval at run time and cited, so new clause text flows through without code changes,
+    and the eval measures whether retrieval finds the right clause. Thresholds written into a
+    question do not update themselves: see CHECKLIST_WRITTEN_FOR.
 
 Each criterion was written by reading the NCD text in data/policies/. The `policy_query`
 is what we search the policy with; `evidence_query` and `keywords` are what we search the
@@ -38,6 +39,19 @@ SERVICES: dict[str, dict] = {
     "home_oxygen": {"label": "Home oxygen therapy", "code": "E1390", "ncd": "240.2"},
     "bariatric_surgery": {"label": "Bariatric surgery (laparoscopic gastric bypass)", "code": "43644", "ncd": "100.1"},
     "ldct_lung_screening": {"label": "Lung cancer screening with low-dose CT", "code": "71271", "ncd": "210.14"},
+}
+
+# The policy edition each checklist below was written from (policies.policy_version). Retrieval
+# picks up new clause text by itself, but the thresholds in a criterion's question ("AHI at least
+# 15") are copied from the policy by a person. When the payer changes the policy, a person must
+# re-read it, update the checklist and then this pin. Until then every review of that service is
+# flagged "checklist outdated" (found in the policy-change scenario: version 4 lowered the AHI
+# threshold, and the re-run still asked about 15).
+CHECKLIST_WRITTEN_FOR: dict[str, dict] = {
+    "cpap": {"version": "3", "content_sha256": "6547736f4ddb076f"},
+    "home_oxygen": {"version": "2", "content_sha256": "759bd69f0c63f394"},
+    "bariatric_surgery": {"version": "5", "content_sha256": "c3c11905115a09e7"},
+    "ldct_lung_screening": {"version": "2", "content_sha256": "9ad2aaa32697c65f"},
 }
 
 CRITERIA: list[Criterion] = [

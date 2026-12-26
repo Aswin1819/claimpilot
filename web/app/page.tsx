@@ -3,10 +3,11 @@
 import { ChevronRight, FilePlus2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { RecBadge, RequestStatusBadge } from "@/components/Badges";
+import { DueBadge, PriorityBadge, RecBadge, RequestStatusBadge } from "@/components/Badges";
 import { EmptyState, ErrorState, LoadingRows, PageHeader } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { api, type PriorAuthRequest } from "@/lib/api";
+import { CAN, useCurrentUser } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
 type FilterKey = "open" | "all" | "decided";
@@ -21,6 +22,7 @@ export default function QueuePage() {
   const [rows, setRows] = useState<PriorAuthRequest[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterKey>("open");
+  const user = useCurrentUser();
 
   // State is only set in promise callbacks, never synchronously inside the effect.
   const fetchRows = useCallback(() => {
@@ -44,13 +46,15 @@ export default function QueuePage() {
     <>
       <PageHeader
         title="Work queue"
-        description="Prior-authorization requests, newest first. Open one to see the AI's criterion checklist with its evidence and policy citations, then record your decision."
+        description="Open requests come first: expedited ones at the top, then by decision deadline. Open one to see the AI's criterion checklist with its evidence and policy citations, then record your decision."
         actions={
-          <Button asChild>
-            <Link href="/intake">
-              <FilePlus2 aria-hidden="true" /> New request
-            </Link>
-          </Button>
+          CAN.submit(user.role) && (
+            <Button asChild>
+              <Link href="/intake">
+                <FilePlus2 aria-hidden="true" /> New request
+              </Link>
+            </Button>
+          )
         }
       />
 
@@ -150,7 +154,11 @@ export default function QueuePage() {
                           <RecBadge rec={r.recommendation} />
                         </td>
                         <td className="px-4 py-3">
-                          <RequestStatusBadge status={r.status} />
+                          <div className="flex flex-wrap gap-1.5">
+                            <PriorityBadge priority={r.priority} />
+                            <RequestStatusBadge status={r.status} />
+                            <DueBadge req={r} />
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-right">
                           <Button asChild variant="secondary" size="sm">
@@ -184,8 +192,10 @@ export default function QueuePage() {
                         <span className="text-muted-foreground font-mono text-xs">#{r.id}</span>
                       </div>
                       <div className="mt-2 flex flex-wrap gap-2">
+                        <PriorityBadge priority={r.priority} />
                         <RecBadge rec={r.recommendation} />
                         <RequestStatusBadge status={r.status} />
+                        <DueBadge req={r} />
                       </div>
                     </Link>
                   </li>

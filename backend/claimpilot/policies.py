@@ -199,6 +199,30 @@ def load_policies() -> dict[str, dict]:
     return out
 
 
+def policy_version(service: str) -> dict:
+    """Which edition of a policy a review used: the payer's own version number and effective date,
+    plus a hash of the clause text. The hash catches an edit even when the version number was not
+    bumped, which happens with real payer policies."""
+    import hashlib
+
+    doc = load_policies()[service]
+    sha = hashlib.sha256("\n".join(f"{c.clause_id}\t{c.text}" for c in doc["clauses"]).encode()).hexdigest()
+    return {
+        "version": str(doc.get("document_version", "")),
+        "effective_date": doc.get("effective_date", ""),
+        "content_sha256": sha[:16],
+    }
+
+
+def reload_policies() -> None:
+    """Forget the cached policies and the policy search index, so the next review reads the
+    files again (used when a payer publishes a new policy version)."""
+    from . import engine
+
+    load_policies.cache_clear()
+    engine.policy_index.cache_clear()
+
+
 def all_clauses() -> list[Clause]:
     return [c for doc in load_policies().values() for c in doc["clauses"]]
 

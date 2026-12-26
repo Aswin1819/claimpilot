@@ -1,12 +1,12 @@
 "use client";
 
 // Dynamic route: the folder name [id] makes /requests/7 render this page with params.id === "7".
-import { ArrowLeft, ExternalLink, ScrollText } from "lucide-react";
+import { ArrowLeft, ExternalLink, Loader2, RefreshCw, Repeat, ScrollText } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import AuditTable from "@/components/AuditTable";
-import { RecBadge, RequestStatusBadge } from "@/components/Badges";
+import { DueBadge, PriorityBadge, RecBadge, RequestStatusBadge } from "@/components/Badges";
 import CriterionCard from "@/components/CriterionCard";
 import ReviewerPanel from "@/components/ReviewerPanel";
 import { ErrorState } from "@/components/States";
@@ -16,6 +16,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type AuditEvent, api, type PriorAuthRequest } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
+import { CAN, useCurrentUser } from "@/lib/identity";
 
 function BackLink() {
   return (
@@ -32,13 +33,30 @@ export default function ReviewPage() {
   const [req, setReq] = useState<PriorAuthRequest | null>(null);
   const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [rerunning, setRerunning] = useState(false);
+  const [rerunError, setRerunError] = useState<string | null>(null);
+  const user = useCurrentUser();
 
   const loadAudit = useCallback(() => {
+    if (!CAN.readRequestAudit(user.role)) return setAudit([]);
     api
       .audit(id)
       .then(setAudit)
       .catch(() => setAudit([]));
-  }, [id]);
+  }, [id, user.role]);
+
+  async function rerun() {
+    setRerunning(true);
+    setRerunError(null);
+    try {
+      setReq(await api.rereview(id));
+      loadAudit();
+    } catch (e) {
+      setRerunError((e as Error).message);
+    } finally {
+      setRerunning(false);
+    }
+  }
 
   // Each GET /api/requests/{id} writes a "request.viewed" audit event. React Strict Mode runs
   // effects twice in development; the ref keeps that from logging two views per page load.
@@ -78,6 +96,11 @@ export default function ReviewPage() {
     );
 
   const result = req.result;
+  const policyChanged = req.policy_status?.changed ?? false;
+  const canRerun =
+    CAN.rerun(user.role) && req.status !== "decided" && (policyChanged || req.status === "review_failed");
+  const lastFinal = [...req.decisions].reverse().find((d) => d.decision !== "pend");
+  const canResubmit = req.status === "decided" && lastFinal?.decision === "deny" && CAN.submit(user.role);
   const counts = result
     ? {
         met: result.criteria.filter((c) => c.status === "met").length,
@@ -104,10 +127,18 @@ export default function ReviewPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 md:justify-end">
+            <PriorityBadge priority={req.priority} />
+            <DueBadge req={req} />
             <RecBadge rec={req.recommendation} large />
             <RequestStatusBadge status={req.status} />
           </div>
         </div>
+        {req.priority === "expedited" && req.expedite_reason && (
+          <div className="border-border border-t px-6 py-4 text-sm">
+            <p className="text-muted-foreground text-xs">Why it is expedited</p>
+            <p>{req.expedite_reason}</p>
+          </div>
+        )}
         {result && counts && (
           <div className="border-border grid gap-4 border-t px-6 py-4 text-sm sm:grid-cols-3">
             <div>
@@ -130,13 +161,17 @@ export default function ReviewPage() {
                 <ExternalLink className="size-3.5" aria-hidden="true" />
                 <span className="sr-only"> (opens CMS.gov in a new tab)</span>
               </a>
-              <p className="text-muted-foreground text-xs">{result.policy.title}</p>
+              <p className="text-muted-foreground text-xs">
+                {result.policy.title}
+                {result.policy.version && ` · version ${result.policy.version}`}
+              </p>
             </div>
             <div>
               <p className="text-muted-foreground text-xs">AI run</p>
               <p className="font-mono text-xs">{result.judge}</p>
               <p className="text-muted-foreground text-xs">
                 {result.facts_considered} record entries searched · {(result.latency_ms / 1000).toFixed(1)} s
+                {req.reviews && req.reviews.length > 1 && ` · review ${req.reviews.length} of ${req.reviews.length}`}
               </p>
             </div>
           </div>
@@ -148,6 +183,71 @@ export default function ReviewPage() {
           </div>
         )}
       </Card>
+
+      {req.previous_request && (
+        <Alert tone="info" title={`Resubmission of request #${req.previous_request.id}`} className="mb-6">
+          {req.previous_request.decision === "deny" ? "Denied" : "Decided"}
+          {req.previous_request.reviewer && ` by ${req.previous_request.reviewer}`}
+          {req.previous_request.decided_at && ` on ${fmtDateTime(req.previous_request.decided_at)}`}
+          {req.previous_request.reason && `: “${req.previous_request.reason}”`} Check that the new documentation answers
+          that reason.{" "}
+          <Link href={`/requests/${req.previous_request.id}`} className="text-primary font-medium underline">
+            Open request #{req.previous_request.id}
+          </Link>
+        </Alert>
+      )}
+
+      {(policyChanged || req.status === "review_failed") && (
+        <Alert
+          tone={req.status === "review_failed" ? "danger" : "warning"}
+          title={req.status === "review_failed" ? "The AI review failed" : "The payer policy changed after this review"}
+          className="mb-6"
+        >
+          {req.status === "review_failed" ? (
+            <p>
+              The model could not be reached or the review failed (see the audit trail). Run it again, or decide from
+              the record yourself.
+            </p>
+          ) : (
+            <p>
+              The AI checked this request against version {req.policy_status?.reviewed_with.version || "?"} of the
+              policy; version {req.policy_status?.current.version || "?"} is in force now
+              {req.policy_status?.current.effective_date && ` (effective ${req.policy_status.current.effective_date})`}.
+              Run the review again on the current text, or decide on the version that applies to this request&apos;s
+              date.
+            </p>
+          )}
+          {canRerun && (
+            <Button size="sm" variant="secondary" className="mt-3" onClick={rerun} disabled={rerunning}>
+              {rerunning ? <Loader2 className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
+              {rerunning ? "Running the review…" : "Run the review again"}
+            </Button>
+          )}
+          {rerunError && <p className="text-danger mt-2 font-medium">{rerunError}</p>}
+        </Alert>
+      )}
+
+      {req.policy_status?.checklist_outdated && (
+        <Alert tone="warning" title="The criterion checklist is older than the policy" className="mb-6">
+          <p>
+            The checklist below was written from version {req.policy_status.checklist_written_for?.version || "?"} of
+            the policy, and version {req.policy_status.current.version || "?"} is in force now. Thresholds in the
+            questions may be out of date. Check each criterion against the cited policy text, and ask the clinical
+            policy team to update the checklist.
+          </p>
+        </Alert>
+      )}
+
+      {canResubmit && (
+        <Alert tone="info" title="This request was denied" className="mb-6">
+          <p>If the provider sends new documentation, submit it as a resubmission so the reviewer sees this denial.</p>
+          <Button asChild size="sm" variant="secondary" className="mt-3">
+            <Link href={`/intake?resubmit=${req.id}&patient=${req.patient_id}&service=${req.service}`}>
+              <Repeat aria-hidden="true" /> Resubmit with new documentation
+            </Link>
+          </Button>
+        </Alert>
+      )}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
         {/* ------------------------------------------------ checklist */}
@@ -185,16 +285,18 @@ export default function ReviewPage() {
               loadAudit();
             }}
           />
-          <Card aria-labelledby="audit-h">
-            <CardHeader>
-              <CardTitle id="audit-h" className="flex items-center gap-2">
-                <ScrollText className="text-primary size-4" aria-hidden="true" /> Audit trail
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="py-2">
-              <AuditTable events={audit} showRequest={false} />
-            </CardContent>
-          </Card>
+          {CAN.readRequestAudit(user.role) && (
+            <Card aria-labelledby="audit-h">
+              <CardHeader>
+                <CardTitle id="audit-h" className="flex items-center gap-2">
+                  <ScrollText className="text-primary size-4" aria-hidden="true" /> Audit trail
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="py-2">
+                <AuditTable events={audit} showRequest={false} />
+              </CardContent>
+            </Card>
+          )}
         </div>
       </div>
     </>

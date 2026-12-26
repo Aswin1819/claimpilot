@@ -1,9 +1,10 @@
 "use client"; // usePathname() reads the browser URL, so this runs on the client.
 
-import { ClipboardList, FilePlus2, Menu, ScrollText, X } from "lucide-react";
+import { ClipboardList, FilePlus2, Menu, ScrollText, UserRound, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { CAN, DEMO_USERS, setCurrentUser, useCurrentUser } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import { LogoMark } from "./LogoMark";
 import { ThemeToggle } from "./ThemeToggle";
@@ -17,13 +18,15 @@ const LINKS = [
 export function AppHeader() {
   const path = usePathname();
   const [open, setOpen] = useState(false);
+  const user = useCurrentUser();
+  const visible = LINKS.filter((l) => l.href !== "/intake" || CAN.submit(user.role));
 
   // "/requests/7" belongs to the queue section.
   const isActive = (href: string) =>
     href === "/" ? path === "/" || path.startsWith("/requests") : path.startsWith(href);
 
   const links = (mobile: boolean) =>
-    LINKS.map(({ href, label, icon: Icon }) => (
+    visible.map(({ href, label, icon: Icon }) => (
       <li key={href}>
         <Link
           href={href}
@@ -58,6 +61,7 @@ export function AppHeader() {
           <ul className="flex items-center gap-1">{links(false)}</ul>
         </nav>
         <div className="ml-auto flex items-center gap-1">
+          <UserSwitcher current={user.name} />
           <ThemeToggle />
           <button
             type="button"
@@ -77,6 +81,27 @@ export function AppHeader() {
         </nav>
       )}
     </header>
+  );
+}
+
+/** Demo sign-in: pick who you are. Each role sees and may do different things (see lib/identity.ts). */
+function UserSwitcher({ current }: { current: string }) {
+  return (
+    <label className="border-border bg-surface hover:border-input-border-hover flex h-9 items-center gap-2 rounded-md border px-2 text-sm">
+      <UserRound className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+      <span className="sr-only">Signed in as (demo user)</span>
+      <select
+        value={current}
+        onChange={(e) => setCurrentUser(e.target.value)}
+        className="max-w-36 cursor-pointer bg-transparent font-medium outline-none sm:max-w-none"
+      >
+        {DEMO_USERS.map((u) => (
+          <option key={u.name} value={u.name}>
+            {u.name} · {u.title}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 

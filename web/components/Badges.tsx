@@ -1,8 +1,19 @@
 // Status badges. Every badge pairs colour with an icon and words, so meaning never depends on colour alone.
-import { AlertTriangle, Check, CircleDashed, CircleHelp, Clock, PauseCircle, X } from "lucide-react";
+import {
+  AlertTriangle,
+  CalendarClock,
+  Check,
+  CircleDashed,
+  CircleHelp,
+  Clock,
+  PauseCircle,
+  X,
+  Zap,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
-import type { CriterionStatus, Recommendation, RequestStatus } from "@/lib/api";
+import type { CriterionStatus, Priority, PriorAuthRequest, Recommendation, RequestStatus } from "@/lib/api";
+import { fmtDateTime } from "@/lib/format";
 
 type Tone = NonNullable<BadgeProps["tone"]>;
 type Spec = { tone: Tone; icon: ReactNode; text: string };
@@ -74,6 +85,29 @@ export function DecisionBadge({ decision }: { decision: string }) {
     <Badge tone={d.tone}>
       {d.icon}
       {d.text}
+    </Badge>
+  );
+}
+
+/** Expedited requests must be decided within 72 hours (standard: 7 days), so they stand out. */
+export function PriorityBadge({ priority }: { priority: Priority }) {
+  if (priority !== "expedited") return null;
+  return (
+    <Badge tone="danger">
+      {icon(Zap)}
+      Expedited
+    </Badge>
+  );
+}
+
+/** The decision deadline of an open request; red once it has passed. */
+export function DueBadge({ req }: { req: Pick<PriorAuthRequest, "due_at" | "overdue" | "status"> }) {
+  if (!req.due_at || req.status === "decided") return null;
+  return (
+    <Badge tone={req.overdue ? "danger" : "neutral"}>
+      {icon(req.overdue ? AlertTriangle : CalendarClock)}
+      {req.overdue ? "Overdue since " : "Decide by "}
+      {fmtDateTime(req.due_at)}
     </Badge>
   );
 }

@@ -45,17 +45,21 @@ from claimpilot.retrieval import get_embedder  # noqa: E402
 from claimpilot.store import get_engine, pg_dense_search, session_factory  # noqa: E402
 
 case = json.loads((ROOT / "evals/cases.jsonl").read_text().splitlines()[21])
+INTAKE = {"X-ClaimPilot-User": "intake.pg", "X-ClaimPilot-Role": "intake"}
+NURSE = {"X-ClaimPilot-User": "rn.pg", "X-ClaimPilot-Role": "nurse"}
+COMPLIANCE = {"X-ClaimPilot-User": "compliance.pg", "X-ClaimPilot-Role": "compliance"}
 with TestClient(app) as c:
     assert c.get("/api/health").json()["database"] == "postgresql"
     r = c.post(
         "/api/requests",
         json={"patient_id": case["patient_id"], "service": case["service"], "request_date": case["request_date"]},
+        headers=INTAKE,
     )
-    assert r.status_code == 201, r.text
-    rid = r.json()["id"]
-    d = c.post(f"/api/requests/{rid}/decision", json={"reviewer": "rn.pg", "decision": "pend"})
+    assert r.status_code in (201, 409), r.text  # 409: the request is still open from an earlier run
+    rid = r.json()["id"] if r.status_code == 201 else int(r.json()["detail"].split("#")[1].split()[0])
+    d = c.post(f"/api/requests/{rid}/decision", json={"decision": "pend"}, headers=NURSE)
     assert d.status_code == 201, d.text
-    v = c.get("/api/audit/verify").json()
+    v = c.get("/api/audit/verify", headers=COMPLIANCE).json()
     assert v["valid"], v
     print(
         f"API flow on Postgres OK: request {rid} -> {r.json()['recommendation']}; audit chain valid ({v['events_checked']} events)"
@@ -81,7 +85,7 @@ with session_factory(get_engine())() as s:
 print(f"pgvector and numpy dense rankings agree on {agree}/{len(queries)} queries")
 assert agree == len(queries)
 with TestClient(app) as c:
-    res = c.get(f"/api/requests/{rid}").json()["result"]
+    res = c.get(f"/api/requests/{rid}", headers=NURSE).json()["result"]
     assert res["dense_backend"] == "pgvector", res["dense_backend"]
     print(
         "policy search inside the API ran on pgvector; top clause per criterion:",

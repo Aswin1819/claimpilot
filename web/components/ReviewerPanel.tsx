@@ -6,15 +6,20 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, Input, Textarea } from "@/components/ui/field";
+import { Field, Textarea } from "@/components/ui/field";
 import { RadioCard, RadioGroup } from "@/components/ui/radio-group";
 import { api, type Decision, MIN_REASON_LENGTH, type PriorAuthRequest, reasonRequired } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
+import { CAN, DEMO_USERS, useCurrentUser } from "@/lib/identity";
 import { DecisionBadge, REC } from "./Badges";
 
 const OPTIONS: { value: Decision; title: string; help: string }[] = [
   { value: "approve", title: "Approve", help: "The request meets the policy." },
-  { value: "deny", title: "Deny", help: "The request does not meet the policy. A reason is always required." },
+  {
+    value: "deny",
+    title: "Deny",
+    help: "The request does not meet the policy. Physicians only; a reason is always required.",
+  },
   { value: "pend", title: "Pend", help: "Ask the provider for more documentation." },
 ];
 
@@ -26,7 +31,7 @@ export default function ReviewerPanel({
   req: PriorAuthRequest;
   onDecided: (r: PriorAuthRequest) => void;
 }) {
-  const [reviewer, setReviewer] = useState("");
+  const user = useCurrentUser();
   const [decision, setDecision] = useState<Decision | "">("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,6 +42,8 @@ export default function ReviewerPanel({
   const reasonLen = reason.trim().length;
   const reasonShort = need !== null && reasonLen < MIN_REASON_LENGTH;
   const finalized = req.status === "decided";
+  const ownSubmission = req.submitted_by === user.name;
+  const director = DEMO_USERS.find((u) => u.role === "physician")?.name ?? "the medical director";
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -45,7 +52,7 @@ export default function ReviewerPanel({
     setError(null);
     setSaved(null);
     try {
-      const updated = await api.decide(req.id, { reviewer: reviewer.trim(), decision, reason });
+      const updated = await api.decide(req.id, { decision, reason });
       onDecided(updated);
       setSaved(
         decision === "pend"
@@ -86,20 +93,23 @@ export default function ReviewerPanel({
             A final decision has been recorded. To change it, a supervisor would reopen the request (not part of this
             demo).
           </Alert>
+        ) : !CAN.decide(user.role) ? (
+          <Alert tone="info" title="Read only for your role">
+            You are signed in as {user.name} ({user.title.toLowerCase()}). Only nurse reviewers and physicians record
+            decisions.
+          </Alert>
+        ) : ownSubmission ? (
+          <Alert tone="info" title="You submitted this request">
+            Another reviewer must decide it, so no one approves their own work.
+          </Alert>
         ) : (
           <form onSubmit={onSubmit} className="grid gap-6 @2xl:grid-cols-2">
             <div className="flex flex-col gap-6">
-              <Field label="Reviewer name" htmlFor="reviewer" hint="Recorded in the audit log with your decision.">
-                <Input
-                  id="reviewer"
-                  value={reviewer}
-                  maxLength={128}
-                  required
-                  autoComplete="name"
-                  placeholder="e.g. J. Rivera, RN"
-                  onChange={(e) => setReviewer(e.target.value)}
-                />
-              </Field>
+              <p className="text-sm">
+                <span className="text-muted-foreground">Recorded as </span>
+                <span className="font-medium">{user.name}</span>
+                <span className="text-muted-foreground"> ({user.title.toLowerCase()}) in the audit log.</span>
+              </p>
               <fieldset className="flex flex-col gap-2">
                 <legend className="mb-2 text-sm font-medium">Decision</legend>
                 <RadioGroup
@@ -116,13 +126,16 @@ export default function ReviewerPanel({
                     const agrees = req.recommendation
                       ? reasonRequired(o.value, req.recommendation) !== "override"
                       : false;
+                    const blocked = o.value === "deny" && !CAN.deny(user.role);
                     return (
-                      <RadioCard key={o.value} value={o.value} disabled={busy}>
+                      <RadioCard key={o.value} value={o.value} disabled={busy || blocked}>
                         <span className="flex flex-wrap items-center gap-2 font-medium">
                           {o.title}
                           {agrees && <Badge tone="accent">Matches AI</Badge>}
                         </span>
-                        <span className="text-muted-foreground block">{o.help}</span>
+                        <span className="text-muted-foreground block">
+                          {blocked ? `Only a physician can deny. Pend it and send it to ${director}.` : o.help}
+                        </span>
                       </RadioCard>
                     );
                   })}
@@ -174,11 +187,7 @@ export default function ReviewerPanel({
                   {error}
                 </Alert>
               )}
-              <Button
-                type="submit"
-                className="self-start"
-                disabled={busy || !decision || !reviewer.trim() || reasonShort}
-              >
+              <Button type="submit" className="self-start" disabled={busy || !decision || reasonShort}>
                 {busy ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Gavel aria-hidden="true" />}
                 {busy ? "Saving…" : "Record decision"}
               </Button>

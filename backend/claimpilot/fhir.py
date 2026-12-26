@@ -51,13 +51,49 @@ class PatientRecord:
         return f"{given} {n.get('family', '')}".strip()
 
 
+_SYSTEM_NAMES = {
+    "http://snomed.info/sct": "SNOMED CT",
+    "http://loinc.org": "LOINC",
+    "http://hl7.org/fhir/sid/icd-10-cm": "ICD-10-CM",
+    "http://hl7.org/fhir/sid/icd-10": "ICD-10",
+    "http://www.ama-assn.org/go/cpt": "CPT",
+    "http://www.nlm.nih.gov/research/umls/rxnorm": "RxNorm",
+}
+
+
 def _codeable_text(cc: dict | None) -> str:
+    """Human text for a CodeableConcept. A code with no display text is not dropped: it becomes
+    "unrecognized code ICD-10-CM Z99.89", so the reviewer (and the model) can see that something
+    is recorded that this system cannot read, instead of an empty line."""
     if not cc:
         return ""
     if cc.get("text"):
         return cc["text"]
     codings = cc.get("coding") or []
-    return codings[0].get("display", "") if codings else ""
+    for c in codings:
+        if c.get("display"):
+            return c["display"]
+    for c in codings:
+        if c.get("code"):
+            system = c.get("system", "")
+            name = _SYSTEM_NAMES.get(system) or (system.rstrip("/").rsplit("/", 1)[-1] if system else "unknown system")
+            return f"unrecognized code {name} {c['code']}"
+    return ""
+
+
+# Records a clinician has withdrawn. Real EHR exports carry them; they must never count as evidence.
+_WITHDRAWN = {"entered-in-error", "refuted", "cancelled"}
+
+
+def _code_of(cc: dict | None) -> str:
+    codings = (cc or {}).get("coding") or []
+    return (codings[0].get("code") or "") if codings else ""
+
+
+def _withdrawn(r: dict) -> bool:
+    if r.get("status") in _WITHDRAWN:  # Observation, Procedure, MedicationRequest, ...
+        return True
+    return _code_of(r.get("verificationStatus")) in _WITHDRAWN  # Condition
 
 
 def _parse_date(s: str | None) -> date | None:
@@ -77,6 +113,8 @@ def _observation_facts(r: dict) -> list[Fact]:
     if "valueQuantity" in r:
         q = r["valueQuantity"]
         v = q.get("value")
+        if not isinstance(v, int | float) or isinstance(v, bool):
+            return out  # a measurement with no number is not evidence ("SpO2: None %")
         unit = q.get("unit") or q.get("code") or ""
         out.append(
             Fact(
@@ -102,15 +140,16 @@ def _observation_facts(r: dict) -> list[Fact]:
 
 
 def facts_from_bundle(bundle: dict) -> PatientRecord:
-    resources = [e["resource"] for e in bundle.get("entry", [])]
-    patient = next(r for r in resources if r["resourceType"] == "Patient")
+    resources = [e["resource"] for e in bundle.get("entry", []) if isinstance(e.get("resource"), dict)]
+    patient = next(r for r in resources if r.get("resourceType") == "Patient")
     rec = PatientRecord(patient_id=patient["id"], patient=patient)
     for r in resources:
-        t = r["resourceType"]
+        t = r.get("resourceType")
+        if not r.get("id") or _withdrawn(r):
+            continue  # nothing to cite, or withdrawn by a clinician
         if t == "Condition":
-            status = _codeable_text(r.get("clinicalStatus")) or (r.get("clinicalStatus", {}).get("coding") or [{}])[
-                0
-            ].get("code", "")
+            # A status is a short code ("active", "resolved"), usually without display text: use the code.
+            status = (r.get("clinicalStatus") or {}).get("text") or _code_of(r.get("clinicalStatus"))
             abated = r.get("abatementDateTime")
             txt = f"Diagnosis: {_codeable_text(r.get('code'))} (status: {status or 'unknown'}"
             txt += f", resolved {abated[:10]})" if abated else ")"
@@ -128,7 +167,10 @@ def facts_from_bundle(bundle: dict) -> PatientRecord:
                 Fact(f"Device/{r['id']}", "device", f"Device: {name}", _parse_date(r.get("manufactureDate")))
             )
         elif t == "CarePlan":
-            cats = [_codeable_text(c) for c in r.get("category", []) if _codeable_text(c)]
+            # a category is a filing label ("assess-plan"), not clinical content: keep only real text
+            cats = [
+                t for t in (_codeable_text(c) for c in r.get("category", [])) if t and not t.startswith("unrecognized")
+            ]
             acts = [_codeable_text(a.get("detail", {}).get("code")) for a in r.get("activity", [])]
             acts = [a for a in acts if a]
             if not (cats or acts):
@@ -175,7 +217,7 @@ def load_patient(patient_id: str) -> PatientRecord:
         raise KeyError(f"unknown patient {patient_id}")
     try:
         return facts_from_bundle(json.loads(path.read_text(encoding="utf-8")))
-    except (ValueError, StopIteration) as e:  # bad JSON, or a bundle without a Patient
+    except (ValueError, StopIteration, AttributeError, TypeError) as e:  # bad JSON, no Patient, wrong shapes
         raise KeyError(f"unreadable patient bundle {patient_id}") from e
 
 

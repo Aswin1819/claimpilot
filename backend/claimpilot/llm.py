@@ -197,11 +197,20 @@ class ClaudeCodeJudge:
             system_file,
         ]
 
-    def _run_cli(self, prompt: str) -> dict:
-        import subprocess
+    @staticmethod
+    def workdir():
+        """An empty folder for one CLI call. On Windows the CLI's own child processes can still
+        hold the folder open for a moment after it exits, and deleting it then fails with
+        WinError 32. That must not turn a good answer into a failed review, so cleanup errors are
+        ignored (the OS clears the temp folder later)."""
         import tempfile
 
-        with tempfile.TemporaryDirectory(prefix="claimpilot-judge-") as tmp:
+        return tempfile.TemporaryDirectory(prefix="claimpilot-judge-", ignore_cleanup_errors=True)
+
+    def _run_cli(self, prompt: str) -> dict:
+        import subprocess
+
+        with self.workdir() as tmp:
             system_file = os.path.join(tmp, "system.txt")
             with open(system_file, "w", encoding="utf-8") as fh:
                 fh.write(SYSTEM_PROMPT)

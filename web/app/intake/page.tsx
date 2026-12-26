@@ -1,26 +1,53 @@
 "use client";
 
 import { ListChecks, Loader2, Send, UserRound } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { type FormEvent, Suspense, useCallback, useEffect, useState } from "react";
 import { ErrorState, PageHeader } from "@/components/States";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
+import { RadioCard, RadioGroup } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, type Patient, type PatientSummary, type Service } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  MIN_REASON_LENGTH,
+  openDuplicateId,
+  type Patient,
+  type PatientSummary,
+  type Priority,
+  type Service,
+} from "@/lib/api";
 import { capitalize, todayISO } from "@/lib/format";
+import { CAN, useCurrentUser } from "@/lib/identity";
 
+// useSearchParams() needs a Suspense boundary so the rest of the page can still be pre-rendered.
 export default function IntakePage() {
+  return (
+    <Suspense>
+      <IntakeForm />
+    </Suspense>
+  );
+}
+
+function IntakeForm() {
   const router = useRouter(); // client-side navigation after submit
+  const params = useSearchParams(); // ?resubmit=7&patient=…&service=… from a denied request
+  const resubmitOf = Number(params.get("resubmit")) || null;
+  const user = useCurrentUser();
 
   const [patients, setPatients] = useState<Patient[] | null>(null);
   const [services, setServices] = useState<Service[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [patientId, setPatientId] = useState("");
-  const [serviceKey, setServiceKey] = useState("");
+  const [patientId, setPatientId] = useState(params.get("patient") ?? "");
+  const [serviceKey, setServiceKey] = useState(params.get("service") ?? "");
+  const [priority, setPriority] = useState<Priority>("standard");
+  const [expediteReason, setExpediteReason] = useState("");
+  const [duplicateOf, setDuplicateOf] = useState<number | null>(null);
   const [requestDate, setRequestDate] = useState(todayISO());
   const [notes, setNotes] = useState("");
 
@@ -66,22 +93,41 @@ export default function IntakePage() {
     e.preventDefault();
     setSubmitting(true);
     setSubmitError(null);
+    setDuplicateOf(null);
     try {
       const created = await api.createRequest({
         patient_id: patientId,
         service: serviceKey,
         request_date: requestDate || undefined,
         notes,
+        priority,
+        expedite_reason: priority === "expedited" ? expediteReason : undefined,
+        resubmission_of: resubmitOf ?? undefined,
       });
       router.push(`/requests/${created.id}`);
     } catch (err) {
-      setSubmitError((err as Error).message);
+      const msg = (err as Error).message;
+      setSubmitError(msg);
+      if (err instanceof ApiError && err.status === 409) setDuplicateOf(openDuplicateId(msg));
       setSubmitting(false);
     }
   }
 
   if (loadError)
     return <ErrorState title="Couldn't load patients and services" message={loadError} onRetry={loadLists} />;
+
+  if (!CAN.submit(user.role))
+    return (
+      <>
+        <PageHeader title="New prior-authorization request" />
+        <Alert tone="info" title="Read only for your role">
+          You are signed in as {user.name} ({user.title.toLowerCase()}). Intake coordinators, nurses and physicians
+          submit requests.
+        </Alert>
+      </>
+    );
+
+  const expediteShort = priority === "expedited" && expediteReason.trim().length < MIN_REASON_LENGTH;
 
   return (
     <>
@@ -98,6 +144,12 @@ export default function IntakePage() {
           </CardHeader>
           <CardContent>
             <form className="flex flex-col gap-6" onSubmit={onSubmit} aria-busy={submitting}>
+              {resubmitOf && (
+                <Alert tone="info" title={`Resubmission of denied request #${resubmitOf}`}>
+                  The reviewer will see the earlier denial and its reason next to the new review. Add what changed in
+                  the notes.
+                </Alert>
+              )}
               <Field
                 label="Patient"
                 htmlFor="patient"
@@ -152,12 +204,54 @@ export default function IntakePage() {
                 <Input
                   id="date"
                   type="date"
+                  max={todayISO()}
                   value={requestDate}
                   onChange={(e) => setRequestDate(e.target.value)}
                   required
                   disabled={submitting}
                 />
               </Field>
+
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-2 text-sm font-medium">Priority</legend>
+                <RadioGroup
+                  value={priority}
+                  onValueChange={(v) => setPriority(v as Priority)}
+                  aria-label="Priority"
+                  className="sm:grid-cols-2"
+                >
+                  <RadioCard value="standard" disabled={submitting}>
+                    <span className="font-medium">Standard</span>
+                    <span className="text-muted-foreground block">Decision due within 7 days.</span>
+                  </RadioCard>
+                  <RadioCard value="expedited" disabled={submitting}>
+                    <span className="font-medium">Expedited</span>
+                    <span className="text-muted-foreground block">
+                      Waiting could seriously harm the patient. Decision due within 72 hours.
+                    </span>
+                  </RadioCard>
+                </RadioGroup>
+              </fieldset>
+
+              {priority === "expedited" && (
+                <Field
+                  label="Why it cannot wait"
+                  htmlFor="expedite"
+                  hintId="expedite-hint"
+                  hint={`Required for an expedited request, at least ${MIN_REASON_LENGTH} characters. ${expediteReason.trim().length}/${MIN_REASON_LENGTH}`}
+                >
+                  <Textarea
+                    id="expedite"
+                    value={expediteReason}
+                    maxLength={1000}
+                    aria-describedby="expedite-hint"
+                    aria-required
+                    placeholder="e.g. Discharged yesterday on oxygen; resting SpO2 86% on room air."
+                    onChange={(e) => setExpediteReason(e.target.value)}
+                    disabled={submitting}
+                  />
+                </Field>
+              )}
 
               <Field
                 label="Notes for the reviewer"
@@ -175,8 +269,20 @@ export default function IntakePage() {
               </Field>
 
               {submitError && (
-                <Alert tone="danger" role="alert" title="The request was not reviewed">
+                <Alert
+                  tone={duplicateOf ? "warning" : "danger"}
+                  role="alert"
+                  title={duplicateOf ? "This request is already open" : "The request was not reviewed"}
+                >
                   {submitError}
+                  {duplicateOf && (
+                    <>
+                      {" "}
+                      <Link href={`/requests/${duplicateOf}`} className="text-primary font-medium underline">
+                        Open request #{duplicateOf}
+                      </Link>
+                    </>
+                  )}
                 </Alert>
               )}
 
@@ -192,7 +298,7 @@ export default function IntakePage() {
                   Claude this takes about 20 seconds.
                 </Alert>
               ) : (
-                <Button type="submit" className="self-start" disabled={!patientId || !serviceKey}>
+                <Button type="submit" className="self-start" disabled={!patientId || !serviceKey || expediteShort}>
                   <Send aria-hidden="true" /> Submit for AI review
                 </Button>
               )}
