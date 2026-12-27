@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AppHeader } from "@/components/AppHeader";
 import { themeInitScript } from "@/components/ThemeToggle";
+import { AuthGate, SessionProvider } from "@/lib/session";
 
 export const metadata: Metadata = {
   title: { default: "ClaimPilot — prior-auth review copilot", template: "%s · ClaimPilot" },
@@ -31,10 +32,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         >
           Skip to content
         </a>
-        <AppHeader />
-        <main id="main" className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
-          {children}
-        </main>
+        <SessionProvider>
+          <AppHeader />
+          <main id="main" className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+            <AuthGate>{children}</AuthGate>
+          </main>
+        </SessionProvider>
         <footer className="text-muted-foreground mx-auto max-w-7xl px-4 pb-8 text-xs sm:px-6">
           ClaimPilot is a portfolio demo. Policies: CMS National Coverage Determinations. Patients: Synthea synthetic
           records.

@@ -11,16 +11,12 @@ from datetime import date, timedelta
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import update
+from tokens import who
 
 from claimpilot import engine, fhir, llm, policies
 from claimpilot.api import app
 from claimpilot.llm import FakeJudge, LLMError, Verdict
 from claimpilot.store import PriorAuthRequest, session_factory
-
-
-def who(role, name=None):
-    return {"X-ClaimPilot-User": name or f"{role}.demo", "X-ClaimPilot-Role": role}
-
 
 INTAKE, NURSE, MD, COMPLIANCE = who("intake"), who("nurse"), who("physician"), who("compliance")
 
@@ -416,9 +412,9 @@ def test_intake_notes_are_never_sent_to_the_model(client, case_by_id, monkeypatc
     seen = []
     real = engine.review
 
-    def spy(patient_id, service, request_date, judge=None):
+    def spy(patient_id, service, request_date, judge=None, service_date=None):
         j = CapturingJudge()
-        out = real(patient_id, service, request_date, judge=j)
+        out = real(patient_id, service, request_date, judge=j, service_date=service_date)
         seen.extend(j.prompts)
         return out
 

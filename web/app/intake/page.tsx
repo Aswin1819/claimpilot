@@ -49,6 +49,7 @@ function IntakeForm() {
   const [expediteReason, setExpediteReason] = useState("");
   const [duplicateOf, setDuplicateOf] = useState<number | null>(null);
   const [requestDate, setRequestDate] = useState(todayISO());
+  const [serviceDate, setServiceDate] = useState("");
   const [notes, setNotes] = useState("");
 
   // Keyed by patient id, so a summary or error for a previously chosen patient is simply ignored.
@@ -99,6 +100,7 @@ function IntakeForm() {
         patient_id: patientId,
         service: serviceKey,
         request_date: requestDate || undefined,
+        service_date: serviceDate || undefined,
         notes,
         priority,
         expedite_reason: priority === "expedited" ? expediteReason : undefined,
@@ -208,6 +210,21 @@ function IntakeForm() {
                   value={requestDate}
                   onChange={(e) => setRequestDate(e.target.value)}
                   required
+                  disabled={submitting}
+                />
+              </Field>
+
+              <Field
+                label="Planned date of service"
+                htmlFor="service-date"
+                hint="Optional; defaults to the request date. The payer policy edition in force on this day applies."
+              >
+                <Input
+                  id="service-date"
+                  type="date"
+                  min={requestDate || undefined}
+                  value={serviceDate}
+                  onChange={(e) => setServiceDate(e.target.value)}
                   disabled={submitting}
                 />
               </Field>

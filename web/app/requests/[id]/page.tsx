@@ -122,8 +122,9 @@ export default function ReviewPage() {
               {req.service_label}
             </h1>
             <p className="text-muted-foreground text-sm">
-              {req.patient_name} · requested for {req.request_date} · submitted by {req.submitted_by},{" "}
-              {fmtDateTime(req.created_at)}
+              {req.patient_name} · requested on {req.request_date}
+              {req.service_date && req.service_date !== req.request_date && ` · service on ${req.service_date}`} ·
+              submitted by {req.submitted_by}, {fmtDateTime(req.created_at)}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 md:justify-end">
@@ -211,10 +212,11 @@ export default function ReviewPage() {
           ) : (
             <p>
               The AI checked this request against version {req.policy_status?.reviewed_with.version || "?"} of the
-              policy; version {req.policy_status?.current.version || "?"} is in force now
-              {req.policy_status?.current.effective_date && ` (effective ${req.policy_status.current.effective_date})`}.
-              Run the review again on the current text, or decide on the version that applies to this request&apos;s
-              date.
+              policy, but version {req.policy_status?.current.version || "?"}
+              {req.policy_status?.current.effective_date &&
+                ` (effective ${req.policy_status.current.effective_date})`}{" "}
+              applies to its date of service ({req.policy_status?.service_date}). Run the review again on that edition
+              before deciding.
             </p>
           )}
           {canRerun && (
@@ -227,12 +229,33 @@ export default function ReviewPage() {
         </Alert>
       )}
 
+      {req.policy_status?.newer_edition && !policyChanged && (
+        <Alert tone="info" title="A newer policy edition exists" className="mb-6">
+          <p>
+            Version {req.policy_status.newer_edition.version} takes effect on{" "}
+            {req.policy_status.newer_edition.effective_date}, after this request&apos;s date of service (
+            {req.policy_status.service_date}). This request is judged under version {req.policy_status.current.version},
+            the edition in force on that day.
+          </p>
+        </Alert>
+      )}
+
+      {req.policy_status?.in_force_on_service_date === false && (
+        <Alert tone="info" title="The policy edition of that day is not on file" className="mb-6">
+          <p>
+            The date of service is older than every edition ClaimPilot holds, so the earliest one (version{" "}
+            {req.policy_status.current.version}, effective {req.policy_status.current.effective_date}) was used. Check
+            the payer&apos;s archive if the rules changed since.
+          </p>
+        </Alert>
+      )}
+
       {req.policy_status?.checklist_outdated && (
         <Alert tone="warning" title="The criterion checklist is older than the policy" className="mb-6">
           <p>
             The checklist below was written from version {req.policy_status.checklist_written_for?.version || "?"} of
-            the policy, and version {req.policy_status.current.version || "?"} is in force now. Thresholds in the
-            questions may be out of date. Check each criterion against the cited policy text, and ask the clinical
+            the policy, and version {req.policy_status.current.version || "?"} applies to this request. Thresholds in
+            the questions may be out of date. Check each criterion against the cited policy text, and ask the clinical
             policy team to update the checklist.
           </p>
         </Alert>

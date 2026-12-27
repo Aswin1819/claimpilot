@@ -9,3 +9,4 @@ pydantic-settings>=2.3
 numpy>=1.26
 anthropic>=2.0
 fastembed>=0.4          # local ONNX embeddings + cross-encoder (optional at runtime; falls back to hash)
+pyjwt[crypto]>=2.8      # OIDC sign-in: verify access tokens against the identity provider's keys (DECISIONS.md D22)

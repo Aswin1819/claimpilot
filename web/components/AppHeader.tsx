@@ -1,25 +1,37 @@
 "use client"; // usePathname() reads the browser URL, so this runs on the client.
 
-import { ClipboardList, FilePlus2, Menu, ScrollText, UserRound, X } from "lucide-react";
+import { ClipboardList, FilePlus2, LogOut, Menu, ScrollText, Settings2, UserRound, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { CAN, DEMO_USERS, setCurrentUser, useCurrentUser } from "@/lib/identity";
+import { CAN, useCurrentUser } from "@/lib/identity";
+import { logout } from "@/lib/oidc";
+import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { LogoMark } from "./LogoMark";
+import { Button } from "./ui/button";
 import { ThemeToggle } from "./ThemeToggle";
 
 const LINKS = [
   { href: "/", label: "Work queue", icon: ClipboardList },
   { href: "/intake", label: "New request", icon: FilePlus2 },
   { href: "/audit", label: "Audit log", icon: ScrollText },
+  { href: "/admin", label: "Policy editions", icon: Settings2 },
 ];
 
 export function AppHeader() {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const user = useCurrentUser();
-  const visible = LINKS.filter((l) => l.href !== "/intake" || CAN.submit(user.role));
+  const { status } = useSession();
+  const visible =
+    status !== "signed-in"
+      ? []
+      : LINKS.filter((l) =>
+          l.href === "/admin"
+            ? CAN.managePolicies(user.role)
+            : CAN.readPatients(user.role) && (l.href !== "/intake" || CAN.submit(user.role)),
+        );
 
   // "/requests/7" belongs to the queue section.
   const isActive = (href: string) =>
@@ -61,7 +73,7 @@ export function AppHeader() {
           <ul className="flex items-center gap-1">{links(false)}</ul>
         </nav>
         <div className="ml-auto flex items-center gap-1">
-          <UserSwitcher current={user.name} />
+          {status === "signed-in" && <AccountMenu name={user.name} title={user.title} />}
           <ThemeToggle />
           <button
             type="button"
@@ -84,24 +96,20 @@ export function AppHeader() {
   );
 }
 
-/** Demo sign-in: pick who you are. Each role sees and may do different things (see lib/identity.ts). */
-function UserSwitcher({ current }: { current: string }) {
+/** Who is signed in (from the access token) and sign-out. */
+function AccountMenu({ name, title }: { name: string; title: string }) {
   return (
-    <label className="border-border bg-surface hover:border-input-border-hover flex h-9 items-center gap-2 rounded-md border px-2 text-sm">
+    <div className="flex items-center gap-1 text-sm">
       <UserRound className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-      <span className="sr-only">Signed in as (demo user)</span>
-      <select
-        value={current}
-        onChange={(e) => setCurrentUser(e.target.value)}
-        className="max-w-36 cursor-pointer bg-transparent font-medium outline-none sm:max-w-none"
-      >
-        {DEMO_USERS.map((u) => (
-          <option key={u.name} value={u.name}>
-            {u.name} · {u.title}
-          </option>
-        ))}
-      </select>
-    </label>
+      <span className="hidden max-w-48 truncate px-1 lg:inline">
+        <span className="font-medium">{name}</span>
+        <span className="text-muted-foreground"> · {title}</span>
+      </span>
+      <Button variant="ghost" size="sm" onClick={() => logout()} aria-label={`Sign out ${name}`}>
+        <LogOut className="size-4" aria-hidden="true" />
+        <span className="sr-only sm:not-sr-only">Sign out</span>
+      </Button>
+    </div>
   );
 }
 

@@ -3,15 +3,10 @@
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import update
+from tokens import who
 
 from claimpilot.api import app
 from claimpilot.store import AuditEvent, PriorAuthRequest, session_factory
-
-
-def who(role: str, name: str | None = None) -> dict:
-    """Demo identity headers (the API's stand-in for single sign-on)."""
-    return {"X-ClaimPilot-User": name or f"{role}.demo", "X-ClaimPilot-Role": role}
-
 
 INTAKE, NURSE, MD, COMPLIANCE = who("intake"), who("nurse"), who("physician"), who("compliance")
 

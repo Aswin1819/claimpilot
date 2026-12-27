@@ -10,7 +10,7 @@ import { Field, Textarea } from "@/components/ui/field";
 import { RadioCard, RadioGroup } from "@/components/ui/radio-group";
 import { api, type Decision, MIN_REASON_LENGTH, type PriorAuthRequest, reasonRequired } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
-import { CAN, DEMO_USERS, useCurrentUser } from "@/lib/identity";
+import { CAN, useCurrentUser } from "@/lib/identity";
 import { DecisionBadge, REC } from "./Badges";
 
 const OPTIONS: { value: Decision; title: string; help: string }[] = [
@@ -42,8 +42,8 @@ export default function ReviewerPanel({
   const reasonLen = reason.trim().length;
   const reasonShort = need !== null && reasonLen < MIN_REASON_LENGTH;
   const finalized = req.status === "decided";
-  const ownSubmission = req.submitted_by === user.name;
-  const director = DEMO_USERS.find((u) => u.role === "physician")?.name ?? "the medical director";
+  const ownSubmission = req.submitted_by === user.id;
+  const director = "the medical director";
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -55,9 +55,12 @@ export default function ReviewerPanel({
       const updated = await api.decide(req.id, { decision, reason });
       onDecided(updated);
       setSaved(
-        decision === "pend"
+        (decision === "pend"
           ? "Request pended. It stays in the work queue."
-          : "Decision recorded. This request is now closed.",
+          : "Decision recorded. This request is now closed.") +
+          (updated.identifiers_removed
+            ? " Patient identifiers (a name, record number or contact detail) were removed from your reason before it was saved."
+            : ""),
       );
       setReason("");
       setDecision("");
@@ -108,7 +111,8 @@ export default function ReviewerPanel({
               <p className="text-sm">
                 <span className="text-muted-foreground">Recorded as </span>
                 <span className="font-medium">{user.name}</span>
-                <span className="text-muted-foreground"> ({user.title.toLowerCase()}) in the audit log.</span>
+                <span className="text-muted-foreground"> ({user.id})</span>
+                <span className="text-muted-foreground">, {user.title.toLowerCase()}, in the audit log.</span>
               </p>
               <fieldset className="flex flex-col gap-2">
                 <legend className="mb-2 text-sm font-medium">Decision</legend>
@@ -164,6 +168,10 @@ export default function ReviewerPanel({
                     {!need && decision && "This matches the AI recommendation, so a reason is optional."}
                     {!decision && "Choose a decision first."}
                     {need && ` ${reasonLen}/${MIN_REASON_LENGTH}`}
+                    <span className="mt-1 block">
+                      Do not write the patient&apos;s name, record number or contact details: they are removed before
+                      saving.
+                    </span>
                   </>
                 }
               >

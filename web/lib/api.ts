@@ -3,11 +3,25 @@
 //
 // NEXT_PUBLIC_* variables are inlined into the browser bundle at build time, so changing
 // the API URL for a production build means rebuilding (see the Dockerfile build arg).
-import { identityHeaders } from "./identity";
+import type { Role } from "./identity";
+import { clearSession, getAccessToken } from "./oidc";
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8103").replace(/\/$/, "");
 
 // ---------------------------------------------------------------- types
+
+/** The signed-in user, as the API read it from the access token. */
+export interface Me {
+  id: string;
+  name: string;
+  role: Role;
+}
+
+export interface PolicyReload {
+  editions: Record<string, string[]>;
+  chunks_added: number;
+  chunks_removed: number;
+}
 
 export type Recommendation = "likely_approve" | "needs_more_info" | "likely_deny";
 export type CriterionStatus = "met" | "not_met" | "insufficient";
@@ -40,7 +54,8 @@ export interface Service {
   code: string; // HCPCS / CPT code
   ncd: string; // CMS National Coverage Determination id, e.g. "240.4"
   criteria: Criterion[];
-  policy_version: PolicyVersion;
+  policy_version: PolicyVersion; // the edition in force today
+  editions?: PolicyVersion[]; // every edition on file, oldest first
 }
 
 export interface Patient {
@@ -137,8 +152,11 @@ export type Priority = "standard" | "expedited";
 
 export interface PolicyStatus {
   reviewed_with: Partial<PolicyVersion>;
-  current: PolicyVersion;
-  changed: boolean; // the policy text changed after the AI review
+  current: PolicyVersion; // the edition in force on the date of service
+  service_date?: string;
+  in_force_on_service_date?: boolean; // false: the date of service predates every edition on file
+  newer_edition?: PolicyVersion | null; // takes effect after the date of service, so it does not apply
+  changed: boolean; // the edition that applies differs from the one the AI review used
   checklist_written_for?: Partial<PolicyVersion>;
   checklist_outdated?: boolean; // the criterion checklist was written from another edition of the policy
 }
@@ -168,6 +186,7 @@ export interface PriorAuthRequest {
   service: string;
   service_label: string;
   request_date: string;
+  service_date?: string;
   notes: string;
   status: RequestStatus;
   submitted_by: string;
@@ -179,6 +198,8 @@ export interface PriorAuthRequest {
   resubmission_of: number | null;
   recommendation: Recommendation | null;
   policy_status: PolicyStatus | null;
+  /** Set on the response to a submit or decision: patient identifiers were removed from free text. */
+  identifiers_removed?: boolean;
   decisions: ReviewerDecision[];
   /** Present on the detail endpoint; omitted from the queue listing. */
   result?: ReviewResult | null;
@@ -209,6 +230,7 @@ export interface NewRequest {
   patient_id: string;
   service: string;
   request_date?: string; // YYYY-MM-DD; server defaults to today
+  service_date?: string; // planned date of service; picks the policy edition. Default: the request date
   notes?: string;
   priority?: Priority;
   expedite_reason?: string;
@@ -256,16 +278,30 @@ export class ApiError extends Error {
   }
 }
 
+/** Fired when the API says the sign-in is missing or expired; the session provider listens. */
+export const SIGNED_OUT_EVENT = "claimpilot:signed-out";
+
+// Every call carries the signed-in user's access token (lib/oidc.ts). The API reads who is acting
+// from it, and from nothing else.
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getAccessToken();
   let res: Response;
   try {
     res = await fetch(`${API_URL}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...identityHeaders(), ...(init?.headers || {}) },
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(init?.headers || {}),
+      },
       cache: "no-store",
     });
   } catch {
     throw new ApiError(0, `Cannot reach the ClaimPilot API at ${API_URL}. Is the backend running?`);
+  }
+  if (res.status === 401 && path !== "/api/me") {
+    clearSession();
+    window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
   }
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
@@ -289,6 +325,9 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => call<Health>("/api/health"),
+  me: () => call<Me>("/api/me"),
+  /** Admin only: read the policy files again after a payer publishes an edition. */
+  reloadPolicies: () => call<PolicyReload>("/api/policies/reload", { method: "POST" }),
   services: () => call<Service[]>("/api/services"),
   patients: () => call<Patient[]>("/api/patients"),
   patientSummary: (id: string) => call<PatientSummary>(`/api/patients/${encodeURIComponent(id)}/summary`),

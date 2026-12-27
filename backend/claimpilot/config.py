@@ -42,5 +42,13 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:3103"
 
+    # Sign-in (OIDC, DECISIONS.md D22). Access tokens come from Keycloak in docker compose, the dev
+    # identity provider without Docker (backend/devidp), or the customer's Okta / Entra ID. The
+    # issuer is the browser-facing URL the tokens name; the JWKS URL may differ when the API reaches
+    # the provider over another network (compose sets it).
+    oidc_issuer: str = "http://localhost:8303/realms/claimpilot"
+    oidc_jwks_url: str = ""
+    oidc_audience: str = "claimpilot-api"
+
 
 settings = Settings()

@@ -16,10 +16,12 @@ sub-item like "AHI >= 15 events per hour" still matches a query about CPAP cover
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
 from dataclasses import dataclass
+from datetime import date, datetime
 from functools import lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
@@ -38,6 +40,12 @@ class Clause:
     path: str  # "B.5.a"
     text: str  # the clause itself, shown to reviewers
     context: str  # headings + parent item text, used for retrieval only
+    version: str = ""  # the policy edition (payer's document_version) this clause comes from
+
+    @property
+    def chunk_key(self) -> str:
+        """Unique across editions: the same clause id usually exists in several editions."""
+        return f"{self.clause_id}@v{self.version}"
 
     @property
     def label(self) -> str:
@@ -183,35 +191,96 @@ def chunk_policy(doc: dict) -> list[Clause]:
                     path=path,
                     text=text,
                     context=f"{doc['title']} > {ctx}",
+                    version=str(doc.get("document_version", "")),
                 )
             )
     return clauses
 
 
+def effective_on(doc: dict) -> date:
+    """The day an edition takes effect. CMS writes MM/DD/YYYY; ISO dates are accepted too."""
+    raw = str(doc.get("effective_date", "")).strip()
+    for fmt in ("%m/%d/%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw, fmt).date()
+        except ValueError:
+            pass
+    raise ValueError(f"policy {doc.get('document_display_id')} has no readable effective_date: {raw!r}")
+
+
 @lru_cache(maxsize=1)
-def load_policies() -> dict[str, dict]:
-    """service key -> policy document (with its clauses)."""
-    out = {}
-    for f in sorted((Path(settings.data_dir) / "policies").glob("*.json")):
+def load_editions() -> dict[str, list[dict]]:
+    """service key -> every edition of its policy, oldest first.
+
+    Each JSON file under data/policies (any depth) is one edition. A payer's new edition is added
+    as a new file (for example data/policies/editions/cpap-v4.json); the old file stays, because a
+    request is judged under the edition in force on its date of service, which may be an old one.
+    """
+    by_service: dict[str, dict[str, dict]] = {}
+    for f in sorted((Path(settings.data_dir) / "policies").rglob("*.json")):
         doc = json.loads(f.read_text(encoding="utf-8"))
         doc["clauses"] = chunk_policy(doc)
-        out[doc["service"]] = doc
-    return out
+        doc["effective_on"] = effective_on(doc)
+        version = str(doc.get("document_version", ""))
+        seen = by_service.setdefault(doc["service"], {})
+        if version in seen and _sha(seen[version]) != _sha(doc):
+            raise ValueError(f"two different files claim {doc['service']} policy version {version}: {f.name}")
+        seen[version] = doc
+    return {
+        service: sorted(eds.values(), key=lambda d: (d["effective_on"], str(d.get("document_version", ""))))
+        for service, eds in by_service.items()
+    }
 
 
-def policy_version(service: str) -> dict:
+def edition_on(service: str, on: date) -> dict | None:
+    """The edition in force on `on`: the latest one whose effective date is on or before it.
+    None if the policy did not exist yet on that day (or the service is unknown)."""
+    in_force = [d for d in load_editions().get(service, []) if d["effective_on"] <= on]
+    return in_force[-1] if in_force else None
+
+
+def edition_for_review(service: str, on: date) -> tuple[dict, bool]:
+    """The edition to judge a request under, and whether it really was in force on `on`.
+
+    When the date of service is older than every edition on file, the earliest edition is used and
+    the second value is False, so the screen can say so. Refusing would send every older request to
+    manual review only because the old edition was never loaded (DECISIONS.md D25)."""
+    doc = edition_on(service, on)
+    return (doc, True) if doc else (load_editions()[service][0], False)
+
+
+@lru_cache(maxsize=1)
+def load_policies() -> dict[str, dict]:
+    """service key -> the edition in force today (or the earliest, if every edition is still to come)."""
+    today = date.today()
+    return {service: edition_on(service, today) or eds[0] for service, eds in load_editions().items()}
+
+
+def _sha(doc: dict) -> str:
+    return hashlib.sha256("\n".join(f"{c.clause_id}\t{c.text}" for c in doc["clauses"]).encode()).hexdigest()[:16]
+
+
+def version_of(doc: dict) -> dict:
     """Which edition of a policy a review used: the payer's own version number and effective date,
     plus a hash of the clause text. The hash catches an edit even when the version number was not
     bumped, which happens with real payer policies."""
-    import hashlib
-
-    doc = load_policies()[service]
-    sha = hashlib.sha256("\n".join(f"{c.clause_id}\t{c.text}" for c in doc["clauses"]).encode()).hexdigest()
     return {
         "version": str(doc.get("document_version", "")),
         "effective_date": doc.get("effective_date", ""),
-        "content_sha256": sha[:16],
+        "content_sha256": _sha(doc),
     }
+
+
+def policy_version(service: str, on: date | None = None) -> dict:
+    """version_of() the edition in force on `on` (default: today)."""
+    doc = load_policies()[service] if on is None else edition_on(service, on)
+    if doc is None:
+        raise KeyError(f"no edition of the {service} policy was in force on {on}")
+    return version_of(doc)
+
+
+def editions_summary(service: str) -> list[dict]:
+    return [version_of(d) for d in load_editions().get(service, [])]
 
 
 def reload_policies() -> None:
@@ -219,11 +288,17 @@ def reload_policies() -> None:
     files again (used when a payer publishes a new policy version)."""
     from . import engine
 
+    load_editions.cache_clear()
     load_policies.cache_clear()
     engine.policy_index.cache_clear()
 
 
+def every_edition_clause() -> list[Clause]:
+    return [c for eds in load_editions().values() for doc in eds for c in doc["clauses"]]
+
+
 def all_clauses() -> list[Clause]:
+    """Clauses of the editions in force today."""
     return [c for doc in load_policies().values() for c in doc["clauses"]]
 
 

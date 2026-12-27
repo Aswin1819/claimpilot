@@ -31,7 +31,7 @@ from .config import settings
 from .criteria import Criterion, criteria_for
 from .fhir import Fact, PatientRecord, load_patient
 from .llm import SYSTEM_PROMPT, Judge, JudgeInput, Verdict, get_judge, render_prompt
-from .policies import Clause, load_policies, policy_version
+from .policies import Clause, edition_for_review, every_edition_clause, load_policies, version_of
 from .redaction import RedactionContext, demographics_line
 from .retrieval import HybridIndex, get_embedder, get_reranker
 
@@ -44,8 +44,11 @@ class PolicyIndex:
     clauses: list[Clause]
     index: HybridIndex
 
-    def search(self, service: str, query: str, k: int) -> list[tuple[Clause, dict]]:
-        mask = np.array([c.service == service for c in self.clauses])
+    def search(self, service: str, query: str, k: int, version: str | None = None) -> list[tuple[Clause, dict]]:
+        """Best clauses of one policy edition (default: the edition in force today)."""
+        if version is None:
+            version = str(load_policies()[service].get("document_version", ""))
+        mask = np.array([c.service == service and c.version == version for c in self.clauses])
         hits = self.index.search(
             query,
             k=k,
@@ -53,7 +56,7 @@ class PolicyIndex:
             mask=mask,
             reranker=get_reranker(),
             rerank_texts=[c.search_text for c in self.clauses],
-            dense_ranking=self._pgvector_ranking(service, query, pool=12),
+            dense_ranking=self._pgvector_ranking(service, version, query, pool=12),
         )
         return [
             (
@@ -68,7 +71,7 @@ class PolicyIndex:
             for h in hits
         ]
 
-    def _pgvector_ranking(self, service: str, query: str, pool: int) -> list[int] | None:
+    def _pgvector_ranking(self, service: str, version: str, query: str, pool: int) -> list[int] | None:
         """On Postgres, the dense half of policy search runs in the database (pgvector, cosine).
         Returns None on SQLite (or a non-384-dim embedder) and the numpy path is used instead."""
         if not dense_backend().startswith("pgvector"):
@@ -77,8 +80,8 @@ class PolicyIndex:
 
         qv = get_embedder().embed([query])[0]
         with session_factory(get_engine())() as s:
-            ids = pg_dense_search(s, qv, service, pool)
-        pos = {c.clause_id: i for i, c in enumerate(self.clauses)}
+            ids = pg_dense_search(s, qv, service, pool, version)
+        pos = {c.clause_id: i for i, c in enumerate(self.clauses) if c.service == service and c.version == version}
         return [pos[i] for i in ids if i in pos]
 
 
@@ -92,7 +95,7 @@ def dense_backend() -> str:
 
 @lru_cache(maxsize=1)
 def policy_index() -> PolicyIndex:
-    clauses = [c for doc in load_policies().values() for c in doc["clauses"]]
+    clauses = every_edition_clause()  # every edition: old requests are judged under old editions
     return PolicyIndex(clauses, HybridIndex([c.search_text for c in clauses], get_embedder()))
 
 
@@ -172,9 +175,13 @@ def retrieve_facts(view: PatientView, crit: Criterion, k: int) -> list[Fact]:
 
 
 # --------------------------------------------------------------------------- one criterion
-def check_criterion(crit: Criterion, view: PatientView, ctx: RedactionContext, judge: Judge) -> dict:
+def check_criterion(
+    crit: Criterion, view: PatientView, ctx: RedactionContext, judge: Judge, version: str | None = None
+) -> dict:
     t0 = time.perf_counter()
-    clause_hits = policy_index().search(crit.service, crit.policy_query, k=settings.clauses_per_criterion)
+    clause_hits = policy_index().search(
+        crit.service, crit.policy_query, k=settings.clauses_per_criterion, version=version
+    )
     facts = retrieve_facts(view, crit, settings.facts_per_criterion)
 
     clause_alias = {f"C{i + 1}": c for i, (c, _) in enumerate(clause_hits)}
@@ -255,9 +262,16 @@ def aggregate(results: list[dict]) -> str:
 
 
 # --------------------------------------------------------------------------- one request
-def review(patient_id: str, service: str, request_date: date, judge: Judge | None = None) -> dict:
+def review(
+    patient_id: str, service: str, request_date: date, judge: Judge | None = None, service_date: date | None = None
+) -> dict:
+    """Review one request. Patient facts are cut off at `request_date`; the policy edition is the one
+    in force on `service_date` (the planned date of service; defaults to the request date)."""
     if service not in load_policies():
         raise KeyError(f"unknown service {service}")
+    service_date = service_date or request_date
+    policy, in_force = edition_for_review(service, service_date)
+    version = str(policy.get("document_version", ""))
     judge = judge or get_judge()
     t0 = time.perf_counter()
     view = patient_view(patient_id, request_date)
@@ -269,17 +283,19 @@ def review(patient_id: str, service: str, request_date: date, judge: Judge | Non
     for f in view.facts:
         ctx.alias(f.ref)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda c: check_criterion(c, view, ctx, judge), crits))
-    policy = load_policies()[service]
+        results = list(pool.map(lambda c: check_criterion(c, view, ctx, judge, version), crits))
     return {
         "patient_id": patient_id,
         "service": service,
         "request_date": request_date.isoformat(),
+        "service_date": service_date.isoformat(),
         "policy": {
             "id": policy["document_display_id"],
             "title": policy["title"],
             "url": policy["source_url"],
-            **policy_version(service),
+            **version_of(policy),
+            # False: the date of service is older than every edition on file; the earliest was used
+            "in_force_on_service_date": in_force,
         },
         "recommendation": aggregate(results),
         "criteria": results,

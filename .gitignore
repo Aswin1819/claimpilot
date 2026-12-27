@@ -12,6 +12,10 @@ __pycache__/
 .mypy_cache/
 .cache/
 
+# Dev identity provider signing key (made on first run of backend/devidp)
+data/devidp-key.pem
+*.pem
+
 # Local databases
 *.db
 *.db-journal

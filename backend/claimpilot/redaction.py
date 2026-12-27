@@ -134,6 +134,26 @@ class RedactionContext:
         text = ISO_DATE_RE.sub(_iso, text)
         return US_DATE_RE.sub(_us, text)
 
+    def scrub_identifiers(self, text: str) -> str:
+        """The scrubber for text people write about a patient (decision reasons, intake notes).
+
+        Same identifier rules as scrub(), minus the date rewrite: a clinical date in a reason
+        ("sleep study on 2026-11-01") is part of the medical record and of the letter the patient
+        gets, so it stays. The patient's birth date is still removed (it is a known identifier).
+        """
+        for pattern in self._term_patterns():
+            text = pattern.sub("[patient identifier removed]", text)
+        for pattern, label in (
+            (SSN_RE, "[SSN removed]"),
+            (EMAIL_RE, "[email removed]"),
+            (URL_RE, "[link removed]"),
+            (UUID_RE, "[record id removed]"),
+            (ZIP4_RE, "[ZIP removed]"),
+            (PHONE_RE, "[phone removed]"),
+        ):
+            text = pattern.sub(label, text)
+        return text
+
     def fact_line(self, fact: Fact) -> dict:
         """What the LLM sees for one fact: alias id, scrubbed text, relative day."""
         when = self.relative_day(fact.when) if fact.when else "date unknown"

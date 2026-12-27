@@ -1,5 +1,7 @@
-# ClaimPilot: Postgres+pgvector (5503), API (8103), web (3103).
+# ClaimPilot: Postgres+pgvector (5503), API (8103), web (3103), Keycloak (8303).
 #   docker compose up --build        then open http://localhost:3103
+# Sign in with a demo user from deploy/keycloak/realm-claimpilot.json (password <name>-dev-pw):
+#   maya (intake), rivera and lee (nurse reviewers), okafor (medical director), patel (compliance), adam (admin)
 # Put ANTHROPIC_API_KEY in a .env file next to this one to use Claude; without it the API uses the offline fake judge.
 services:
   db:
@@ -15,6 +17,26 @@ services:
       interval: 3s
       retries: 20
 
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    # Tokens name the browser-facing URL as issuer; the API fetches the keys over the compose
+    # network (hostname-backchannel-dynamic).
+    command: ["start-dev", "--import-realm", "--http-port=8080", "--hostname=http://localhost:8303",
+              "--hostname-backchannel-dynamic=true"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: kc-admin-dev-pw   # local-only demo credential for the Keycloak console
+      KC_HEALTH_ENABLED: "true"
+      # Cap the JVM: by default it takes 70% of the container's memory.
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"
+    mem_limit: 1g
+    ports: ["127.0.0.1:8303:8080"]
+    volumes: ["./deploy/keycloak:/opt/keycloak/data/import:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      retries: 30
+
   api:
     build: { context: ., dockerfile: backend/Dockerfile }
     environment:
@@ -23,14 +45,20 @@ services:
       CLAIMPILOT_LLM_PROVIDER: auto
       CLAIMPILOT_CORS_ORIGINS: http://localhost:3103
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAIMPILOT_OIDC_ISSUER: http://localhost:8303/realms/claimpilot
+      CLAIMPILOT_OIDC_JWKS_URL: http://keycloak:8080/realms/claimpilot/protocol/openid-connect/certs
+      CLAIMPILOT_OIDC_AUDIENCE: claimpilot-api
     ports: ["8103:8103"]
     depends_on:
       db: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
 
   web:
     build:
       context: ./web
-      args: { NEXT_PUBLIC_API_URL: "http://localhost:8103" }
+      args:  # the browser calls the API and Keycloak directly
+        NEXT_PUBLIC_API_URL: "http://localhost:8103"
+        NEXT_PUBLIC_OIDC_ISSUER: "http://localhost:8303/realms/claimpilot"
     ports: ["3103:3103"]
     depends_on: [api]
 

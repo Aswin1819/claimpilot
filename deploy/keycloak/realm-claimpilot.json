@@ -1,0 +1,195 @@
+{
+  "realm": "claimpilot",
+  "enabled": true,
+  "displayName": "ClaimPilot (local dev)",
+  "sslRequired": "none",
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 1800,
+  "roles": {
+    "realm": [
+      {
+        "name": "intake_coordinator",
+        "description": "Intake coordinator: submits prior-auth requests; cannot decide them"
+      },
+      {
+        "name": "nurse_reviewer",
+        "description": "Nurse reviewer: approves or pends; cannot deny"
+      },
+      {
+        "name": "medical_director",
+        "description": "Medical director (physician reviewer): approves, pends or denies"
+      },
+      {
+        "name": "compliance",
+        "description": "Compliance officer: reads everything including the full audit log; changes nothing"
+      },
+      {
+        "name": "admin",
+        "description": "Administrator: loads new policy editions; sees no patient data"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "claimpilot-web",
+      "name": "ClaimPilot web app",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "redirectUris": [
+        "http://localhost:3103/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:3103"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:3103/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience-claimpilot-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "claimpilot-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "claimpilot-cli",
+      "name": "ClaimPilot scripts (local dev only: smoke tests, scenario runs)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "audience-claimpilot-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "claimpilot-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "maya",
+      "firstName": "Maya",
+      "lastName": "Chen",
+      "email": "maya@clinic.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "intake_coordinator"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "maya-dev-pw",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "rivera",
+      "firstName": "J.",
+      "lastName": "Rivera, RN",
+      "email": "rivera@clinic.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "nurse_reviewer"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "rivera-dev-pw",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "lee",
+      "firstName": "K.",
+      "lastName": "Lee, RN",
+      "email": "lee@clinic.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "nurse_reviewer"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "lee-dev-pw",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "okafor",
+      "firstName": "Dr. A.",
+      "lastName": "Okafor",
+      "email": "okafor@clinic.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "medical_director"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "okafor-dev-pw",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "patel",
+      "firstName": "S.",
+      "lastName": "Patel",
+      "email": "patel@clinic.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "compliance"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "patel-dev-pw",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "adam",
+      "firstName": "Adam",
+      "lastName": "Admin",
+      "email": "adam@clinic.test",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": [
+        "admin"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "adam-dev-pw",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

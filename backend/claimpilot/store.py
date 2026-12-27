@@ -23,6 +23,7 @@ from sqlalchemy import (
     String,
     Text,
     create_engine,
+    delete,
     event,
     select,
     text,
@@ -60,6 +61,8 @@ class PriorAuthRequest(Base):
     expedite_reason: Mapped[str] = mapped_column(Text, default="")
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resubmission_of: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # the planned date of service: picks the policy edition in force (None on older rows = request_date)
+    service_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class Recommendation(Base):
@@ -99,6 +102,9 @@ class AuditEvent(Base):
 
 
 class PolicyChunk(Base):
+    """One clause of one policy edition. `clause_id` holds the chunk key ("240.4:B.5.a@v3"),
+    because the same clause id exists in several editions."""
+
     __tablename__ = "policy_chunks"
     clause_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     service: Mapped[str] = mapped_column(String(64), index=True)
@@ -107,6 +113,7 @@ class PolicyChunk(Base):
     text: Mapped[str] = mapped_column(Text)
     context: Mapped[str] = mapped_column(Text)
     embedder: Mapped[str] = mapped_column(String(64))
+    version: Mapped[str] = mapped_column(String(16), default="")
 
 
 def is_postgres(engine: Engine) -> bool:
@@ -140,7 +147,9 @@ _LATER_COLUMNS = {
         "expedite_reason": "TEXT NOT NULL DEFAULT ''",
         "due_at": "TIMESTAMP WITH TIME ZONE",
         "resubmission_of": "INTEGER",
+        "service_date": "DATE",
     },
+    "policy_chunks": {"version": "VARCHAR(16) NOT NULL DEFAULT ''"},
 }
 
 
@@ -246,39 +255,55 @@ def verify_audit_chain(session: Session, pinned_head: str | None = None) -> dict
 
 
 # --------------------------------------------------------------------------- policy chunks + pgvector
-def sync_policy_chunks(session: Session, clauses, vectors, embedder_name: str) -> int:
-    """Upsert clauses (and, on Postgres, their embeddings). Returns the number written."""
+def sync_policy_chunks(session: Session, clauses, vectors, embedder_name: str) -> dict:
+    """Make the policy_chunks table match the policy files: upsert every clause of every edition
+    (and, on Postgres, its embedding), and delete rows no edition contains any more.
+
+    Without the delete, a clause the payer dropped would stay in the table, and on Postgres the
+    dense search (which reads this table) could still rank it. Reviews keep the text of every
+    clause they cited in their own result, so deleting a row loses no history.
+    Returns {"written": new rows, "removed": stale rows deleted}."""
     engine = session.get_bind()
     existing = {c.clause_id for c in session.execute(select(PolicyChunk)).scalars()}
+    keep = {clause.chunk_key for clause in clauses}
+    stale = sorted(existing - keep)
+    if stale:
+        session.execute(delete(PolicyChunk).where(PolicyChunk.clause_id.in_(stale)))
     n = 0
     for clause, vec in zip(clauses, vectors, strict=True):
         row = PolicyChunk(
-            clause_id=clause.clause_id,
+            clause_id=clause.chunk_key,
             service=clause.service,
             policy_id=clause.policy_id,
             path=clause.path,
             text=clause.text,
             context=clause.context,
             embedder=embedder_name,
+            version=clause.version,
         )
         session.merge(row)
-        n += clause.clause_id not in existing
+        n += clause.chunk_key not in existing
         if is_postgres(engine) and len(vec) == EMBED_DIM:
             session.flush()
             session.execute(
                 text("UPDATE policy_chunks SET embedding = CAST(:v AS vector) WHERE clause_id = :id"),
-                {"v": "[" + ",".join(f"{x:.6f}" for x in vec) + "]", "id": clause.clause_id},
+                {"v": "[" + ",".join(f"{x:.6f}" for x in vec) + "]", "id": clause.chunk_key},
             )
-    return n
+    return {"written": n, "removed": len(stale), "removed_keys": stale}
 
 
-def pg_dense_search(session: Session, query_vec, service: str, k: int) -> list[str]:
-    """Dense search inside Postgres: cosine distance (<=>) over the pgvector column."""
+def pg_dense_search(session: Session, query_vec, service: str, k: int, version: str | None = None) -> list[str]:
+    """Dense search inside Postgres: cosine distance (<=>) over the pgvector column, within one
+    policy edition (default: the edition in force today). Returns plain clause ids."""
+    if version is None:
+        from .policies import load_policies
+
+        version = str(load_policies()[service].get("document_version", ""))
     rows = session.execute(
         text(
-            "SELECT clause_id FROM policy_chunks WHERE service = :s AND embedding IS NOT NULL "
+            "SELECT clause_id FROM policy_chunks WHERE service = :s AND version = :ver AND embedding IS NOT NULL "
             "ORDER BY embedding <=> CAST(:v AS vector) LIMIT :k"
         ),
-        {"s": service, "v": "[" + ",".join(f"{x:.6f}" for x in query_vec) + "]", "k": k},
+        {"s": service, "ver": version, "v": "[" + ",".join(f"{x:.6f}" for x in query_vec) + "]", "k": k},
     )
-    return [r[0] for r in rows]
+    return [r[0].split("@v")[0] for r in rows]
