@@ -100,6 +100,8 @@ The decisions below came out of the real-world scenario pass (see `docs/scenario
 
 ## D16. Who is signed in: demo headers, not real sign-in
 
+> **Superseded by D22** (real OIDC sign-in). Kept for the history of the choice.
+
 | Option | Realistic | Works offline in a demo | Effort | Score |
 |---|---|---|---|---|
 | **Two headers (`X-ClaimPilot-User`, `X-ClaimPilot-Role`) set by a user picker** | 2 | 5 | 5 | **12** |
@@ -125,7 +127,7 @@ The decisions below came out of the real-world scenario pass (see `docs/scenario
 | Block decisions until a re-run | 4 | 2 | 6 |
 | Re-run everything automatically on deploy | 3 | 4 | 7 |
 
-**Picked:** flag. A request dated before the change may legally fall under the old edition, so blocking or silently re-running could be wrong. The audit keeps the edition used (version, effective date, content hash) for every review and re-run. New policy files take effect on restart or deploy (the policies are cached). *Deferred:* keep every edition and choose by the request's date.
+**Picked:** flag. A request dated before the change may legally fall under the old edition, so blocking or silently re-running could be wrong. The audit keeps the edition used (version, effective date, content hash) for every review and re-run. New policy files take effect on restart or deploy (the policies are cached). *Deferred:* keep every edition and choose by the request's date. **Done in D24;** the flag stays.
 
 ## D19. Pin each criterion checklist to the policy edition it was written from
 
@@ -141,6 +143,14 @@ The decisions below came out of the real-world scenario pass (see `docs/scenario
 
 **Picked:** opening a request and opening a patient summary are audited with the person and role; the queue and the patient picker are not. Score 4/5. Auditing every list view would bury the events that matter ("who opened this patient's record") under noise. HIPAA access reviews ask about record access, and a list shows names only.
 
+**Revised after the scenario pass:** opening the patient list is audited too (`patient.list_viewed`, with the person, role and how many patients were shown, never the names). The list is a directory of every patient, names and ages, so browsing it is an access a privacy officer asks about. The work queue stays unaudited: it lists only requests already in the team's work, and each of those has its own access trail when opened.
+
+| Option | Answers "who browsed the patient directory?" | Noise in the log | Score |
+|---|---|---|---|
+| **Audit the patient list, not the queue** | 5 | 4 | **9** |
+| Audit every list (queue too) | 5 | 2 | 7 |
+| Audit neither (the first choice) | 1 | 5 | 6 |
+
 ## D21. Detecting deleted rows: a pinned head hash, not an outside anchor
 
 | Option | Catches a cut-off tail | Effort | Score |
@@ -150,3 +160,70 @@ The decisions below came out of the real-world scenario pass (see `docs/scenario
 | Nothing (plain chain only) | 1 | 5 | 6 |
 
 **Picked:** the pin. A hash chain alone cannot see the newest rows being deleted: what is left still verifies. Scenario S7 showed that, and showed the pin catching it. In production the scheduled anchor is the right next step; the check code is the same.
+
+## D22. Real sign-in: OIDC with Keycloak, roles only from the token
+
+Closes D16. The API accepts only an OIDC access token and checks its signature against the identity provider's published keys (JWKS), its issuer, its audience (`claimpilot-api`) and its expiry. The user and role come from the token and from nothing else; the old identity headers are ignored (a test sends them and gets 401). There is no switch that turns the check off.
+
+| Option | Realistic for a clinic | Runs on a laptop | Secrets to look after | Score |
+|---|---|---|---|---|
+| **OIDC (Authorization Code + PKCE); Keycloak in docker compose, a small Keycloak-compatible dev provider without Docker; tests sign their own tokens** | 5 | 4 | 5 | **14** |
+| Hosted provider only (Okta, Entra ID) | 5 | 1 | 4 | 10 |
+| Local username and password table | 2 | 5 | 1 | 8 |
+| Keep the demo headers (D16) | 1 | 5 | 5 | 11 |
+
+**Picked:** OIDC, the same pattern as the sibling projects. The browser is a public client, so it uses PKCE instead of a client secret. A customer swaps Keycloak for their Okta or Entra ID by changing the issuer URL and mapping their groups to the realm roles below; no code changes.
+
+Smaller calls made with it:
+
+- **Roles.** Realm roles `intake_coordinator`, `nurse_reviewer`, `medical_director`, `compliance`, `admin` map to the app's roles. The intake coordinator was kept although the brief listed four roles: scenarios S1, S2 and S4 start with intake, and without that role every submitter would also be able to decide. Score 5/5.
+- **One role per account.** A token with two ClaimPilot roles gets 403. The compliance officer who audits decisions must not also make them (separation of duties); a person who truly does both gets two accounts, and the audit log shows which hat they wore. Score 4/5 (a little friction for small clinics).
+- **The administrator sees no patient data.** Admin loads new policy editions (D24) and nothing else; requests, patients and the audit log return 403. HIPAA "minimum necessary": running the system does not need the records. Score 5/5.
+- **What is recorded.** The username (`rivera`), not the display name: names change and two people can share one. The display name is still shown on screen.
+- **Tokens in the browser** live in sessionStorage (cleared when the tab closes). An XSS bug could read them; production would put a backend-for-frontend in front and give the browser only an httpOnly cookie. Recorded as a known limit, not fixed.
+- **Demo accounts** are fake, with passwords `<username>-dev-pw`, in `deploy/keycloak/realm-claimpilot.json`. The browser client cannot trade a password for a token; only a separate `claimpilot-cli` client (local scripts) can.
+
+*Needs the user:* a real deployment needs the customer's identity provider, their group-to-role mapping, and a decision on session length (15-minute tokens here).
+
+## D23. Patient identifiers in free text: remove them and say so
+
+A reviewer may type "Spoke to Mrs. Smith on 555-…" into a decision reason. Reasons go into the decision record and the audit log, which compliance exports.
+
+| Option | No identifier is stored | Reviewer keeps working | Reviewer learns | Score |
+|---|---|---|---|---|
+| **Run the identifier scrubber before saving; tell the reviewer what happened; warn under the field beforehand** | 5 | 5 | 4 | **14** |
+| Refuse the decision (422) until the reviewer rewrites it | 5 | 2 | 5 | 12 |
+| Warn only, save as typed | 1 | 5 | 3 | 9 |
+
+**Picked:** scrub and tell. It is the same matcher that guards the model's door (the patient's names, record ids, phone, address, birth date, plus SSN, email, phone, URL and ZIP+4 patterns). Two differences: clinical dates stay ("sleep study of 2026-11-01" is part of the record and of the patient's letter), and placeholders do not count towards the 10-character minimum, so a denial reason that was only identifiers is refused. Intake notes and the expedite reason get the same treatment. Limit: a name the record does not hold (a relative, another clinician) is not caught; free-text name detection would need an NER model.
+
+## D24. Keep every policy edition; the one in force on the date of service applies
+
+Closes the deferral in D18.
+
+| Option | Legally right edition | Effort | Score |
+|---|---|---|---|
+| **Every edition is a file; pick the latest edition effective on or before the planned date of service** | 5 | 3 | **8** |
+| Pick by the request (submission) date | 3 | 4 | 7 |
+| Keep only the newest edition and let the reviewer judge (D18) | 2 | 5 | 7 |
+
+**Picked:** date of service. Coverage rules attach to the date the service is given, and prior auth is asked before that date, so intake now records an optional planned date of service (default: the request date, at most a year ahead). Patient facts are still cut off at the request date. A payer's new edition is added as a new file under `data/policies/` (for example `editions/cpap-v4.json`) and loaded with the admin's "Reload policy files" button; old files stay. Two files that claim the same version with different text are refused. The D18 flag stays: a request is flagged when the edition that applies to it differs from the one its review used (the payer published a correction, or an edition that takes effect before the date of service). An edition that takes effect after the date of service is shown as information only.
+
+## D25. A date of service older than every edition on file
+
+| Option | Score |
+|---|---|
+| **Use the earliest edition on file and say so on the request** | **4/5** |
+| Refuse at intake and route to manual review | 3/5 |
+
+**Picked:** use the earliest and say so. ClaimPilot holds the editions it was given, not the payer's whole archive; refusing would send every older request to manual review only because an old file was never loaded. The request page names the edition used and tells the reviewer to check the archive.
+
+## D26. Policy chunks no edition contains: delete, do not retire
+
+| Option | Search can never cite a dropped clause | History kept | Effort | Score |
+|---|---|---|---|---|
+| **Delete the rows on every sync (startup and admin reload); audit the removed keys** | 5 | 4 | 5 | **14** |
+| Keep the rows with a `retired` flag and filter on it | 4 | 5 | 3 | 12 |
+| Leave them (before) | 1 | 5 | 5 | 11 |
+
+**Picked:** delete. The policy files are the source of truth, and every review already stores the text of each clause it cited, so nothing a reviewer saw is lost. Rows are keyed per edition (`240.4:B.5.a@v3`), so a clause dropped in v4 still exists for v3 requests; only clauses no edition contains are deleted. The reload's audit event lists them.

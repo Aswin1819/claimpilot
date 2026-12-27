@@ -185,9 +185,9 @@ The overall rule is simple and visible: any required criterion *not met* gives *
 
 ## 4.8 Storage and audit (`store.py`)
 
-Five tables: requests, recommendations, reviewer decisions, audit events, policy chunks.
+Five tables: requests, recommendations, reviewer decisions, audit events, policy chunks. Policy chunks hold one row per clause *per edition* (`240.4:B.5.a@v3`); on every start and every policy reload, rows that no edition contains are deleted, so search can never cite a clause the payer dropped.
 
-The **audit log** is append-only, and each event stores the SHA-256 hash of the previous one. Writes are serialized (a process lock, plus a Postgres advisory lock), so two requests at once cannot both link to the same previous event and fork the chain; a test runs 24 writes on 8 threads to prove it. Change or delete any past event and the chain breaks. `GET /api/audit/verify` reports where. A test edits one row on purpose to prove this works. One thing a chain cannot see is the *newest* rows being deleted: what is left still verifies. So verify also returns the latest hash (the "head"). Compliance keeps it somewhere else, a ticket or an email, and later passes it back as `pinned_head`; if that hash is no longer in the chain, rows were removed. Logged events include: request submitted, recommendation created (with prompt hashes), request viewed (looking at health data must be logged too), decision, override, and a blocked PHI leak.
+The **audit log** is append-only, and each event stores the SHA-256 hash of the previous one. Writes are serialized (a process lock, plus a Postgres advisory lock), so two requests at once cannot both link to the same previous event and fork the chain; a test runs 24 writes on 8 threads to prove it. Change or delete any past event and the chain breaks. `GET /api/audit/verify` reports where. A test edits one row on purpose to prove this works. One thing a chain cannot see is the *newest* rows being deleted: what is left still verifies. So verify also returns the latest hash (the "head"). Compliance keeps it somewhere else, a ticket or an email, and later passes it back as `pinned_head`; if that hash is no longer in the chain, rows were removed. Logged events include: request submitted, recommendation created (with prompt hashes), request viewed and patient list opened (looking at health data must be logged too), decision, override, policy reloaded, and a blocked PHI leak. The actor is always the username from the sign-in token.
 
 On **Postgres**, policy chunk vectors live in a `vector(384)` column, and the vector half of policy search runs inside the database (`ORDER BY embedding <=> query`). On SQLite, the same search runs in Python with numpy. A script checks that both return the same top clauses.
 
@@ -195,28 +195,29 @@ On **Postgres**, policy chunk vectors live in a `vector(384)` column, and the ve
 
 The API is small: services, patients, policies, requests, decisions, audit, re-run. The business rules live here, not in the UI, so nobody can skip them by calling the API directly.
 
-**Who may do what.** Every call (except health, services and policies) names a user and a role:
+**Who may do what.** Every call (except health, services and policies) carries a sign-in token, and the role comes from it (chapter 9):
 
 | Role | May | May not |
 |---|---|---|
 | Intake coordinator | submit, resubmit, read the queue | decide; read the audit log |
 | Nurse reviewer | approve, pend, re-run a review, read one request's audit trail | deny |
-| Physician | all of the above, and deny | |
+| Physician (medical director) | all of the above, and deny | |
 | Compliance officer | read everything, the full audit log and chain verification | submit or decide |
+| Administrator | reload policy editions | see any patient, request or audit event |
 
-Nobody decides a request they submitted, and the reviewer recorded is always the signed-in user. Missing identity gives `401`, a forbidden action `403` with a message that says what to do instead ("pend it and send it to the medical director").
+Nobody decides a request they submitted, and the reviewer recorded is always the signed-in user. No token, or a bad one, gives `401`; a forbidden action `403` with a message that says what to do instead ("pend it and send it to the medical director").
 
-**Decision rules.** Overriding the AI needs a reason of at least 10 characters, and every denial needs a written reason (Medicare requires specific denial reasons). Missing reason: `422`. A request that already has a final decision: `409`.
+**Decision rules.** Overriding the AI needs a reason of at least 10 characters, and every denial needs a written reason (Medicare requires specific denial reasons). Missing reason: `422`. A request that already has a final decision: `409`. Patient names, record ids and contact details are removed from the reason before it is saved, and the reviewer is told.
 
-**Intake rules.** A service with no policy (such as lumbar MRI) gets `422` and "route this request to the manual review queue". A request date in the future gets `422`. An expedited request needs a reason and is due in 72 hours; a standard one in 7 days (CMS-0057-F). A second open request for the same patient and service gets `409` with the open request's number; the check runs under the same lock as the audit log, so two clicks at once still make one request. A resubmission must point at a denied request for the same patient and service.
+**Intake rules.** A service with no policy (such as lumbar MRI) gets `422` and "route this request to the manual review queue". A request date in the future gets `422`. An optional planned date of service picks the policy edition (more than a year ahead: `422`). An expedited request needs a reason and is due in 72 hours; a standard one in 7 days (CMS-0057-F). A second open request for the same patient and service gets `409` with the open request's number; the check runs under the same lock as the audit log, so two clicks at once still make one request. A resubmission must point at a denied request for the same patient and service.
 
-**Policy changes.** Each review stores the policy edition it used. If the policy in force is different, the request says so, and `POST /api/requests/{id}/rereview` runs the review again on the current text (it also retries a failed review). The request is saved *before* the AI review runs, so a failed review still leaves a record (`review_failed`, plus an audit event saying why).
+**Policy changes.** Each review stores the policy edition it used. If the edition that applies to the request's date of service is different, the request says so, and `POST /api/requests/{id}/rereview` runs the review again on the current text (it also retries a failed review). The request is saved *before* the AI review runs, so a failed review still leaves a record (`review_failed`, plus an audit event saying why).
 
-**Sign-in is a demo.** The user and role come from two headers set by the user picker in the web app. Anyone who can reach the API can claim any role. A real deployment needs SSO, TLS and a BAA-covered model endpoint.
+**Sign-in is real.** The user and role come only from an OIDC access token that the API checks itself (chapter 9). A real deployment still needs the clinic's identity provider, TLS and a BAA-covered model endpoint.
 
 ## 4.10 The web app (`web/`)
 
-A **user picker** in the header switches between the four demo users; buttons a role may not use are hidden or greyed out with a reason. Four pages: **Queue** (open requests first, expedited at the top, then by deadline), **New request** (intake, with a patient summary and the checklist that will be applied), **Review** (the criterion cards with evidence and clauses side by side, the reviewer form, and that request's audit trail), and **Audit** (all events and the chain status).
+Every page needs a signed-in user: without one, a **Sign in** card sends the browser to Keycloak and back (`/callback`). The header shows who is signed in and a **Sign out** button; buttons a role may not use are hidden or greyed out with a reason. The administrator gets only a **Policy editions** page. Four pages for the care team: **Queue** (open requests first, expedited at the top, then by deadline), **New request** (intake, with a patient summary and the checklist that will be applied), **Review** (the criterion cards with evidence and clauses side by side, the reviewer form, and that request's audit trail), and **Audit** (all events and the chain status).
 
 All API calls and types are in one file, `web/lib/api.ts`, so you can learn the contract in one place. Status is shown with an icon and words, not only color.
 
@@ -239,6 +240,8 @@ The full reasoning, with scored options, is in `DECISIONS.md`. In short:
 | PHI | Minimise, alias, offset dates, scrub, guard | Offsets plus age are quasi-identifiers; needs a BAA. |
 | Audit | Hash chain in the same database | A database admin could rewrite the whole chain; production needs write-once storage. |
 | Evals | Own runner + promptfoo, CI on the fake judge | CI catches pipeline breaks, not model quality. |
+| Sign-in | OIDC with PKCE; Keycloak locally, the clinic's provider in production | One more container to run; the dev stand-in covers laptops without Docker. |
+| Policy editions | Keep all; pick by date of service | Intake asks one more (optional) date. |
 
 # 6. Run, test and evaluate
 
@@ -248,6 +251,7 @@ The full reasoning, with scored options, is in `DECISIONS.md`. In short:
 cd backend
 python -m venv .venv
 .venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\python -m uvicorn devidp.app:app --port 8303     # dev sign-in, own terminal
 .venv\Scripts\python -m uvicorn claimpilot.api:app --port 8103
 
 cd ..\web
@@ -256,24 +260,24 @@ npm run build
 npm start          # open http://localhost:3103
 ```
 
-The first start downloads the local search models (about 150 MB, once). To skip them, set `CLAIMPILOT_EMBEDDER=hash` and `CLAIMPILOT_RERANKER=none`. Without an API key the judge is the Claude Code CLI if it is installed, otherwise the fake. `/api/health` tells you which judge is active.
+The first start downloads the local search models (about 150 MB, once). To skip them, set `CLAIMPILOT_EMBEDDER=hash` and `CLAIMPILOT_RERANKER=none`. Without an API key the judge is the Claude Code CLI if it is installed, otherwise the fake. `/api/health` tells you which judge is active. Sign in as one of the fake demo users (password `<username>-dev-pw`): `maya` (intake), `rivera` or `lee` (nurse), `okafor` (medical director), `patel` (compliance), `adam` (admin).
 
 ## Run with Docker
 
 ```
-docker compose up --build      # web :3103, API :8103, Postgres :5503
+docker compose up --build      # web :3103, API :8103, Keycloak :8303, Postgres :5503
 ```
 
-This file is written but has **not been run yet**, because the Docker engine was not available during the build.
+Keycloak imports the realm file in `deploy/keycloak/`, so the same demo users sign in. It was run on 2026-12-27. Real Keycloak tokens signed users in through the browser, and the API checked each token against Keycloak's keys. The Keycloak container stayed under its 1 GB cap.
 
 ## Tests
 
 ```
 cd backend
-.venv\Scripts\python -m pytest -q        # 109 tests, all offline
+.venv\Scripts\python -m pytest -q        # 134 tests, all offline
 ```
 
-They cover redaction (including the end-to-end "no identifier in any prompt" test and short names), chunking, search, citation downgrade and shown-alias checks, the recommendation rule, the API's reviewer rules and input guards, audit tamper detection, concurrent audit writes, and a check that the frozen eval labels still match the labelling rules.
+They cover redaction (including the end-to-end "no identifier in any prompt" test and short names), chunking, search, citation downgrade and shown-alias checks, the recommendation rule, the API's reviewer rules and input guards, audit tamper detection, concurrent audit writes, and a check that the frozen eval labels still match the labelling rules. The sign-in tests sign their own tokens with a throwaway key, so no identity provider has to run.
 
 Lint and format: `ruff check .` and `ruff format --check .` for Python; `npm run lint`, `npm run typecheck` and `npm run format:check` in `web/`. CI runs all of them.
 
@@ -351,7 +355,7 @@ All 44 answers were valid JSON on the first try, so no retries were needed. The 
 
 # 8. Real-world scenarios
 
-Unit tests prove that each piece works. They do not prove that a clinic's team could use the whole thing on a normal Tuesday. So the project was run through eight situations a prior-auth team really meets, end to end. Each one went through the API and the web app in Chrome, signed in as the four demo users. Three used real Claude, and five used the offline judge, because they test the workflow, not the model.
+Unit tests prove that each piece works. They do not prove that a clinic's team could use the whole thing on a normal Tuesday. So the project was run through eight situations a prior-auth team really meets, end to end. Each one went through the API and the web app in Chrome, signed in as the four demo users of the time (picked from a list; real sign-in came after, chapter 9). Three used real Claude, and five used the offline judge, because they test the workflow, not the model.
 
 **The team.** Maya Chen is the intake coordinator: she submits requests. J. Rivera, RN, is the nurse reviewer: she approves or pends. Dr. A. Okafor is the medical director: he can also deny. S. Patel is the compliance officer: she reads everything and changes nothing. The full table is in section 4.9.
 
@@ -429,7 +433,11 @@ The full table, with the commit for each fix, is in `docs/edge-cases.md`. In sho
 | The record is huge | keeps the relevant entries; every prompt stays small |
 | The service has no policy | refuses and sends it to manual review |
 | The policy says no | recommends *likely deny*; a physician decides |
-| The policy changes | flags open requests, re-runs on request, audits both versions, warns about the checklist |
+| The policy changes | keeps every edition; judges each request under the edition in force on its date of service; flags open requests the change affects; warns about the checklist |
+| A new edition drops a clause | deletes its search row, so it can never be cited again |
+| A reviewer types a patient's name or phone into a reason | removes it before saving and says so |
+| Someone sends a fake role header, or an expired or forged token | refuses: only a valid token signs anyone in |
+| An account has no role, or two | refuses: one role per account |
 | The prompt would contain a name, phone or date | redacts it, and blocks the call if anything slips through |
 | Someone submits twice | refuses the second and links to the first, even for two clicks at once |
 | The model times out or answers badly | saves the request as *review failed* or marks the criterion *insufficient*; it can be run again |
@@ -438,24 +446,56 @@ The full table, with the commit for each fix, is in `docs/edge-cases.md`. In sho
 | Someone edits or deletes audit rows | verification finds it (deleted newest rows need the noted head hash) |
 | The AI says *likely approve* | still waits for a person; the AI never decides |
 
-Two things are still open: a reviewer could type a patient's name into a decision reason, and the system keeps only the policy edition in force, not every edition with its dates.
+Both cases that were open after the scenario pass are now closed (chapter 9).
 
-# 9. What is stubbed, and why
+# 9. Sign-in, policy editions and the last open cases
+
+The scenario pass left five things open. All five are done, each with tests (134 in total) and a scored decision in DECISIONS.md (D20, D22 to D26).
+
+## Real sign-in
+
+Before, the web app told the API who you were in two headers, and anyone could type any name and role. Now every person signs in with OpenID Connect (OIDC), the standard behind "Sign in with Microsoft". Locally the sign-in service is **Keycloak** in docker compose; at a clinic it would be their own Okta or Entra ID, with only the issuer URL changed.
+
+<figure><img src="diagrams/signin_sequence.svg" alt="Sign-in sequence" class="w85"><figcaption>Figure 16. Sign-in with Authorization Code + PKCE, then one API call. The password never reaches ClaimPilot.</figcaption></figure>
+
+Read the figure top to bottom:
+
+1. The browser cannot keep a secret, so it makes a random **verifier** for this one sign-in and sends Keycloak only its hash. This is **PKCE**.
+2. After the password, Keycloak returns a one-time **code**. The browser trades the code *plus the verifier* for an **access token**. Someone who steals the code cannot use it without the verifier.
+3. The token is signed by Keycloak and lasts 15 minutes. The API checks four things itself: the **signature** (against Keycloak's public keys, the JWKS), the **issuer**, the **audience** (`claimpilot-api`) and the **expiry**. Then it reads the username and the role.
+
+The role comes from the token and from nothing else. A test sends the old headers ("I am the physician") and gets `401`. An account must hold exactly one ClaimPilot role, so the person who audits decisions cannot also make them. The administrator can reload policies but sees no patient data. The tests mint their own tokens with a throwaway key, so they run without Keycloak.
+
+## Every policy edition, chosen by date of service
+
+Coverage rules attach to the day the service is given. So intake now asks for an optional **planned date of service**, and every edition of a policy stays on file. The edition that applies is the latest one that took effect on or before that day.
+
+<figure><img src="diagrams/policy_timeline.svg" alt="Policy edition timeline" class="w85"><figcaption>Figure 17. Version 4 takes effect on 15 December. Request A (service on 10 December) is judged on version 3, request B (20 December) on version 4.</figcaption></figure>
+
+The warning from S8 stays, but it is sharper now. A request is flagged only when the edition that applies *to it* differs from the one its review used. An edition that starts after the date of service is shown as information, not applied. If a date is older than every edition on file, the earliest is used and the request says so. To add an edition, the administrator puts the payer's file under `data/policies/` and presses **Reload policy files**.
+
+## Three smaller fixes
+
+- **Names in reasons.** The same scrubber that guards the model now cleans decision reasons and intake notes. Clinical dates stay; names, record ids and phone numbers go, and the reviewer is told. A denial whose reason was *only* identifiers is refused.
+- **The patient list is audited.** Opening it is an access to every patient's name and age, so it is logged with the person, the role and how many patients were shown.
+- **Dropped clauses.** When a new edition drops a clause, its search row is deleted on the next reload, and the audit event lists it. Rows are kept per edition, so older requests still find their clauses.
+
+# 10. What is stubbed, and why
 
 | Not done or not verified | Why | What it would take |
 |---|---|---|
 | Real Claude on the full 151 checks | Runs are capped at 50 calls on a shared subscription; there is no API key yet | An API key, then `--judge anthropic`, or raise `--max-calls` |
 | Refusal fallback in the API call | Could not test it without a key | Add the server-side fallback option and test |
 | Local policies (LCDs) | Needs accepting the AMA CPT license | The user accepts it in the CMS API |
-| Real sign-in | Out of scope for a demo; roles are enforced, identity is a header | SSO (OIDC) feeding the same role checks |
-| PHI typed into a decision reason | Found in the edge-case pass | Run the redaction scrubber on reasons |
-| Choosing a policy edition by request date | Only the edition in force is kept | Keep every edition with its dates |
+| The clinic's own identity provider | Keycloak stands in for it locally | Point the issuer URL at Okta or Entra ID and map groups to the five roles |
+| Tokens out of the browser | sessionStorage is enough for a demo | A backend-for-frontend with an httpOnly cookie |
+| Names the record does not hold, typed into a reason | Needs name recognition, not pattern matching | An NER model before saving |
 | EHR integration, fax intake | Out of scope | FHIR APIs (Da Vinci PAS/CRD/DTR), OCR |
 | UI warning for downgraded verdicts seen in the browser | The fake judge never triggers it in the UI | The behaviour is unit-tested in the API |
 
 Some data is missing in Synthea itself: no sleep-study AHI values, no pack-years, no CPAP education notes. So 78 of 151 labels are *insufficient*, and only 7 of 39 cases are *likely approve*. Real prior-auth requests are often missing the same things.
 
-# 10. Talking about it in an FDE interview
+# 11. Talking about it in an FDE interview
 
 **"What does it do, in one sentence?"**
 It checks a prior-auth request against the real Medicare policy, criterion by criterion, and shows the patient record and the policy clause side by side, so a nurse decides faster and can defend the decision.
@@ -484,7 +524,7 @@ That the eval can be wrong too. Claude's first faithfulness score was 41%, becau
 **"What was hardest?"**
 The labels. The first COVID rule missed Synthea's name for COVID ("disease caused by severe acute respiratory syndrome coronavirus 2"). I found it by checking cases by hand. Gold labels need the same care as code.
 
-# 11. Exercises
+# 12. Exercises
 
 ## Rebuild a module without AI
 
@@ -516,19 +556,24 @@ Pick one. Delete the function bodies, rewrite them from the docstrings, and make
 | File | What to look for |
 |---|---|
 | `backend/claimpilot/fhir.py` | `facts_from_bundle`, `Fact` |
-| `backend/claimpilot/policies.py` | `_NCDParser`, `chunk_policy`, `policy_version` |
+| `backend/claimpilot/policies.py` | `_NCDParser`, `chunk_policy`, `load_editions`, `edition_on` |
+| `backend/claimpilot/auth.py` | `verify_token`, `user_from_claims`, `REALM_ROLES` |
 | `backend/claimpilot/criteria.py` | `CRITERIA`, `CHECKLIST_WRITTEN_FOR` |
 | `backend/claimpilot/retrieval.py` | `BM25`, `rrf`, `HybridIndex.search` |
 | `backend/claimpilot/redaction.py` | `RedactionContext`, `assert_no_phi` |
 | `backend/claimpilot/llm.py` | `SYSTEM_PROMPT`, `AnthropicJudge`, `FakeJudge` |
 | `backend/claimpilot/engine.py` | `check_criterion`, `aggregate`, `review` |
-| `backend/claimpilot/store.py` | `audit`, `verify_audit_chain`, `pg_dense_search` |
-| `backend/claimpilot/api.py` | `current_user`, `require`, `create_request`, `decide`, `rereview` |
+| `backend/claimpilot/store.py` | `audit`, `verify_audit_chain`, `sync_policy_chunks`, `pg_dense_search` |
+| `backend/claimpilot/api.py` | `require`, `create_request`, `decide`, `rereview`, `policies_reload` |
 | `backend/tests/test_real_world.py` | one test per real-world edge case |
+| `backend/tests/test_integrations.py`, `tokens.py` | sign-in, scrubbing, editions, stale chunks; locally signed tokens |
+| `backend/devidp/app.py` | the dev-only Keycloak stand-in |
+| `deploy/keycloak/realm-claimpilot.json` | roles, the PKCE web client, fake demo users |
 | `evals/build_cases.py` | `label_case` (the gold rules) |
 | `evals/run_evals.py` | `score` (the metrics) |
 | `web/lib/api.ts` | the whole API contract in TypeScript |
-| `web/lib/identity.ts` | the demo users and what each role may do |
+| `web/lib/oidc.ts`, `web/lib/session.tsx` | sign-in with PKCE, the sign-in gate |
+| `web/lib/identity.ts` | what each role may do |
 | `docs/scenarios.md`, `docs/edge-cases.md` | the scenario runs and the edge-case table |
 | `web/components/ui/` | the design-system primitives (button, card, badge, alert, fields) |
 | `web/app/globals.css` | the design tokens for light and dark |

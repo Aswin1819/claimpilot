@@ -4,8 +4,9 @@ Every case was tried on purpose, in a scenario run ([scenarios.md](scenarios.md)
 test, or both. "Fix" names the commit that changed the behaviour, and each fix has a regression
 test. "Decision" points to DECISIONS.md where a person, not code, should make the call.
 
-Before this pass the backend had 82 tests; it now has 109. Most new ones are in
-`backend/tests/test_real_world.py`.
+Before the scenario pass the backend had 82 tests; after it, 109. Closing the deferred cases
+(real sign-in, identifiers in reasons, the patient-list audit, policy editions, stale chunks) took
+it to 134. The newest ones are in `backend/tests/test_integrations.py`.
 
 **Legend:** ✅ works as expected · 🔧 was wrong, now fixed · 📋 a decision, behaviour is deliberate · ⏳ deferred
 
@@ -32,6 +33,13 @@ Before this pass the backend had 82 tests; it now has 109. Most new ones are in
 | Policy does not cover the case (BMI 32 for bariatric surgery) | "Likely deny" as advice; a physician decides | As expected (S5, S6) | ✅ |
 | Request date in the future | 422 | Was accepted | 🔧 49f97ea |
 | Payer changes a policy after a review | Open requests flagged, re-run on the new edition, versions audited | Nothing recorded which edition was used | 🔧 49f97ea · 📋 D18 |
+| New edition published mid-month; one request's date of service is before it, one after | Each judged under the edition in force on its date of service | Only the newest edition existed | 🔧 66edf7b · 📋 D24 |
+| A new edition applies to a request already reviewed | Still flagged; a re-run uses that edition | Flagged; re-run uses it | 🔧 66edf7b test |
+| An edition that takes effect after the date of service | Shown as information, not applied | As expected | 🔧 66edf7b test |
+| Date of service older than every edition on file | Earliest edition used, and the request says so | Silently used the only edition | 🔧 66edf7b · 📋 D25 |
+| Date of service more than a year ahead | 422 | 422 | 🔧 66edf7b test |
+| Two policy files claim one version with different text | Reload refused | 422 names the files' version | 🔧 66edf7b test |
+| A new edition drops a clause (Postgres) | Its search row is deleted; reviews cannot cite it | Row stayed in `policy_chunks` | 🔧 66edf7b · 📋 D26 |
 | Policy changes, checklist thresholds do not | Warned that the checklist is older than the policy | The re-run still asked "AHI at least 15" (S8) | 🔧 49f97ea · 📋 D19 |
 | A policy file is edited without the version number changing | Still detected | Detected by the content hash | ✅ test |
 | A decided request whose policy later changes | Left alone | Left alone (S8) | ✅ |
@@ -43,7 +51,9 @@ Before this pass the backend had 82 tests; it now has 109. Most new ones are in
 | Name, phone, SSN, address, email, MRN and dates in the record | None of them reach the model | None in any captured prompt; dates become "day -1" | ✅ test |
 | Free-text notes typed at intake | Stored, never sent to the model | Never sent | ✅ test |
 | Patient names in the audit log or server logs | None | 0 of 39 audit events, 0 lines in 6 server logs (S7) | ✅ |
-| A reviewer types a patient's name into a decision reason | Ideally caught | Stored as typed | ⏳ needs a PHI scrub on reasons |
+| A reviewer types a patient's name or phone into a decision reason | Removed before saving; the reviewer is told; clinical dates kept | Stored as typed | 🔧 66edf7b · 📋 D23 |
+| A denial reason that was only identifiers | Refused: placeholders are not a reason | Would have been saved | 🔧 66edf7b test |
+| Identifiers in intake notes or the expedite reason | Removed before saving | Stored as typed | 🔧 66edf7b test |
 | A prompt that still contains PHI after redaction | The call is not made (fails closed) | Not made | ✅ test |
 
 ## Submissions
@@ -71,15 +81,19 @@ Before this pass the backend had 82 tests; it now has 109. Most new ones are in
 
 | Case | Expected | Actual | Fix or decision |
 |---|---|---|---|
-| No identity | 401 | 401 | 🔧 49f97ea |
+| No sign-in | 401 | 401 | 🔧 49f97ea |
+| Forged identity headers (`X-ClaimPilot-Role: physician`) | Ignored: 401 without a token, and no effect next to one | Anyone could be anyone (D16) | 🔧 66edf7b · 📋 D22 |
+| Token signed with another key, expired, wrong issuer or audience, `alg: none`, garbage | 401 | 401 | 🔧 66edf7b test |
+| Account with no ClaimPilot role, or two of them | 403 | 403 | 🔧 66edf7b · 📋 D22 |
+| Administrator opens patients, requests or the audit log | 403 | 403 | 🔧 66edf7b test |
+| Anyone but the administrator reloads policy files | 403 | 403 | 🔧 66edf7b test |
 | Intake tries to decide | 403 | 403 (S3) | 🔧 49f97ea |
 | Nurse tries to deny | 403 "send it to the medical director"; Deny greyed out | As expected (S3, S6) | 🔧 49f97ea · 📋 D17 |
 | Reviewer decides their own submission | 403 | 403 | 🔧 49f97ea |
 | Decision recorded under someone else's name | 403 (the name must be the signed-in user) | 403 | 🔧 49f97ea |
 | Non-compliance user opens the full audit log or verify | 403 | 403 (S7) | 🔧 49f97ea |
 | The AI's "likely approve" | Still waits for a person | Waited until the nurse approved (S4) | ✅ test |
-| Identity headers can be forged by anyone who calls the API | Real sign-in | Demo only | 📋 D16 |
-| Opening the patient list | Audited | Not audited; opening a request or a summary is | 📋 D20 |
+| Opening the patient list | Audited (person, role, how many shown) | Not audited | 🔧 66edf7b · 📋 D20 |
 
 ## Audit log
 
@@ -91,9 +105,8 @@ Before this pass the backend had 82 tests; it now has 109. Most new ones are in
 
 ## Deferred
 
-- **PHI in decision reasons.** Run the same scrubber on reviewer reasons before saving them, or warn.
-- **Removed clauses on Postgres.** A clause id deleted from a new policy edition keeps its row in
-  `policy_chunks`. Only the in-memory index is used for the text, so nothing wrong is shown, but
-  the row is stale.
-- **Policy effective dates.** The reviewer decides which edition applies to a request's date (D18).
-  Keeping every edition and choosing by date is real work.
+Nothing from the scenario pass is open. Known limits, recorded in DECISIONS.md:
+
+- A name the patient record does not hold (a relative, another clinician) is not removed from a
+  reason (D23). That would need a name-recognition model.
+- Tokens live in the browser's sessionStorage; production would add a backend-for-frontend (D22).

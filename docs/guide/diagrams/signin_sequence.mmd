@@ -1,0 +1,16 @@
+sequenceDiagram
+  actor R as Rivera (nurse)
+  participant W as Web app
+  participant K as Keycloak
+  participant A as ClaimPilot API
+  R->>W: open ClaimPilot
+  W->>W: make a secret verifier,<br/>keep only in this tab
+  W->>K: sign-in page + hash of the verifier (PKCE)
+  R->>K: username and password
+  K-->>W: one-time code
+  W->>K: code + the verifier itself
+  K-->>W: access token (signed, 15 min)
+  W->>A: GET /api/requests + token
+  A->>K: public keys (JWKS, cached)
+  A->>A: check signature, issuer,<br/>audience, expiry, then read the role
+  A-->>W: the queue (role: nurse)

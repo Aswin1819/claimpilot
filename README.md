@@ -14,7 +14,7 @@ ClaimPilot does the reading and leaves the judgement to the nurse. For a request
 - checks each criterion on its own,
 - shows **the exact patient record and the exact policy clause side by side** for every check.
 
-When the record cannot settle a criterion, it says *insufficient evidence* instead of guessing. The output is *likely approve / needs more info / likely deny*. A nurse approves or pends; only a physician can deny, and nobody decides their own submission. Overrides and denials need a written reason, and everything lands in a tamper-evident audit log. Expedited requests are due in 72 hours and standard ones in 7 days (CMS-0057-F), duplicates are refused, resubmissions link to the denial, and a payer policy change is flagged on every open request. See [CUSTOMER_BRIEF.md](CUSTOMER_BRIEF.md) for the user, the buyer and the success metric (median handling time -40%, with the appeal-overturn rate flat or lower).
+When the record cannot settle a criterion, it says *insufficient evidence* instead of guessing. The output is *likely approve / needs more info / likely deny*. A nurse approves or pends; only a physician can deny, and nobody decides their own submission. Overrides and denials need a written reason, and everything lands in a tamper-evident audit log. Expedited requests are due in 72 hours and standard ones in 7 days (CMS-0057-F), duplicates are refused, resubmissions link to the denial, and every edition of a payer policy is kept: a request is judged under the edition in force on its date of service, and a change that affects an open request is flagged. Everyone signs in (OIDC: Keycloak locally, the clinic's own identity provider in production), and the role comes from the sign-in token. See [CUSTOMER_BRIEF.md](CUSTOMER_BRIEF.md) for the user, the buyer and the success metric (median handling time -40%, with the appeal-overturn rate flat or lower).
 
 ## Architecture
 
@@ -35,7 +35,8 @@ request ──► FHIR facts (dated ≤ request) ──► per criterion:
 | Judge | Claude: the local Claude Code CLI (`claude_code`) or the Claude API (`anthropic`); an offline `fake` judge for tests and CI |
 | Safety | PHI redaction with a fail-closed guard on every outgoing prompt; citations checked against what the model was shown; audit log hash-chained under a lock |
 | UI | Next.js 16, React 19, Tailwind v4 design tokens (teal accent, light and dark), Radix primitives, lucide icons |
-| Quality | pytest (109 tests), ruff, ESLint, Prettier, an eval gate in CI; 8 real-world scenarios run end to end ([docs/scenarios.md](docs/scenarios.md)) |
+| Sign-in | OIDC Authorization Code + PKCE; Keycloak 26 in docker compose, a small Keycloak-compatible dev provider without Docker; PyJWT checks every token against the provider's keys |
+| Quality | pytest (134 tests), ruff, ESLint, Prettier, an eval gate in CI; 8 real-world scenarios run end to end ([docs/scenarios.md](docs/scenarios.md)) |
 
 **Real data:** 4 CMS National Coverage Determinations fetched from the public Medicare Coverage Database API (CPAP 240.4, Home Oxygen 240.2, Bariatric Surgery 100.1, LDCT Lung Screening 210.14), and 32 patients from the published Synthea FHIR R4 sample.
 
@@ -91,6 +92,7 @@ These numbers measure the pipeline (retrieval, redaction, citations, aggregation
 cd backend
 python -m venv .venv
 .venv\Scripts\pip install -r requirements-dev.txt     # (macOS/Linux: .venv/bin/pip)
+.venv\Scripts\python -m uvicorn devidp.app:app --port 8303      # dev sign-in (Keycloak-compatible), own terminal
 .venv\Scripts\python -m uvicorn claimpilot.api:app --port 8103
 
 cd ..\web
@@ -99,16 +101,28 @@ npm run build
 npm start                                             # http://localhost:3103
 ```
 
+Sign in at http://localhost:3103 with a demo user from [deploy/keycloak/realm-claimpilot.json](deploy/keycloak/realm-claimpilot.json). All accounts and passwords are fake (`<username>-dev-pw`):
+
+| User | Role | Can |
+|---|---|---|
+| `maya` | intake coordinator | submit requests |
+| `rivera`, `lee` | nurse reviewer | submit, approve, pend (not deny) |
+| `okafor` | medical director | submit, approve, pend, deny |
+| `patel` | compliance | read everything, including the full audit log and its verification |
+| `adam` | admin | reload policy editions; sees no patient data |
+
+The dev provider (`backend/devidp`) serves the same realm file and URLs as Keycloak, so the API and the web app cannot tell the difference. Never deploy it.
+
 On first start the API downloads the local embedding and reranker models (~150 MB, once). To skip them, set `CLAIMPILOT_EMBEDDER=hash CLAIMPILOT_RERANKER=none`. The models are cached where `FASTEMBED_CACHE_PATH` points (default: the system temp folder). `/api/health` says which judge is active. All settings are listed in [.env.example](.env.example).
 
 ### Option B: Docker (Postgres + pgvector, API, web)
 
 ```
 cp .env.example .env            # optional: add ANTHROPIC_API_KEY
-docker compose up --build       # web http://localhost:3103 · API http://localhost:8103/docs · Postgres :5503
+docker compose up --build       # web :3103 · API :8103/docs · Keycloak :8303 · Postgres :5503
 ```
 
-This path is **written but not yet run** (see "Not verified"). The Postgres + pgvector code path was verified separately without Docker (`scripts/verify_postgres.py`).
+Keycloak imports the same realm file on start, so the same demo users sign in. Its JVM is capped (512 MB heap, 1 GB container). Verified on 2026-12-27: all four containers came up healthy, and Keycloak used about 640 MB of its 1 GB limit (see "Verified on the build machine").
 
 ### Which model judges the criteria (`CLAIMPILOT_LLM_PROVIDER`)
 
@@ -147,11 +161,12 @@ python scripts/fetch_data.py                             # re-download raw Synth
 - **Citations are checked.** A verdict may only cite facts and clauses the model was actually shown. Anything else is dropped, and an uncited verdict becomes *insufficient*.
 - **The audit log is tamper-evident.** Every event stores the hash of the one before it. Writes are serialized (a process lock, plus a Postgres advisory lock), so concurrent requests cannot fork the chain. `/api/audit/verify` re-checks the whole chain and returns the head hash; keep that hash elsewhere and pass it back as `pinned_head` to detect deleted newest rows. Only the compliance role can read the full log.
 - **Input validation.** Patient ids are restricted to a safe pattern (no path traversal), reasons are trimmed, request dates cannot be in the future, and a decided request cannot be decided again (409).
-- **Roles are enforced on the server; sign-in is a demo.** Four roles (intake, nurse, physician, compliance) decide who may submit, approve, deny and read the audit log, and the recorded reviewer is always the signed-in user. But the identity comes from two headers set by the user picker, so anyone who can reach the API can claim any role. A real deployment needs SSO, TLS and a BAA-covered model endpoint (DECISIONS.md D16).
+- **Real sign-in, roles from the token only.** The API accepts only an OIDC access token and checks its signature (the provider's JWKS keys), issuer, audience and expiry; the user and role come from it, never from a header or the request body, and there is no switch to turn the check off. Five roles (intake, nurse, physician, compliance, admin) decide who may submit, approve, deny, read the audit log or load policies; an account holds exactly one, and the admin sees no patient data (DECISIONS.md D22). A real deployment still needs the clinic's identity provider, TLS and a BAA-covered model endpoint.
+- **Free text is scrubbed too.** Patient names, record ids and contact details typed into a decision reason or an intake note are removed before saving, and the reviewer is told (D23). Opening the patient list is audited (D20).
 
 ## Verified on the build machine
 
-- `pytest`: 109 passed. Coverage includes:
+- `pytest`: 134 passed. Coverage includes:
   - the `claude_code` judge with a stand-in CLI;
   - redaction, including an end-to-end "no identifier in any outgoing prompt" check for 12 patients × 4 services;
   - short-name scrubbing, and the guard on phone and date patterns;
@@ -159,10 +174,11 @@ python scripts/fetch_data.py                             # re-download raw Synth
   - path-traversal ids and API rules;
   - audit tamper detection, truncation against a pinned head, and concurrent audit writers;
   - role boundaries, duplicate and concurrent submissions, resubmissions, policy changes, malformed FHIR, LLM timeouts (`tests/test_real_world.py`);
+  - sign-in (forged headers, wrong key, expired, wrong issuer or audience, `alg: none`, role counts), identifiers in reasons and notes, the patient-list audit, policy editions by date of service, and stale policy chunks (`tests/test_integrations.py`); tokens are signed locally, so no identity provider is needed;
   - frozen labels.
 - `ruff check` and `ruff format --check` clean. ESLint, `tsc --noEmit`, Prettier and `npm run build` clean.
 - Eval gate passed (fake judge). Ablation: hash / bge-small / bge-small + reranker all reach 100% clause recall@3.
-- Postgres + pgvector (via `pgserver`, no Docker): the API flow ran on Postgres, the audit chain was valid, and pgvector and numpy dense rankings agree 4/4.
+- Postgres + pgvector (via `pgserver`, no Docker): the API flow ran on Postgres, the audit chain was valid, pgvector and numpy dense rankings agree 4/4, and a stale policy chunk is deleted on sync.
 - End to end in the browser with real Claude (2026-12-25), light and dark, desktop and mobile:
   - intake, then the criterion checklist with cited evidence;
   - approval without a reason is blocked;
@@ -170,9 +186,10 @@ python scripts/fetch_data.py                             # re-download raw Synth
   - the audit page shows the chain verified.
   - Three live requests (bariatric → needs more info, oxygen → likely deny, oxygen → likely approve) all matched their gold labels.
 - Real-world scenario pass (2026-12-26): 8 scenarios through the API and the web app as four users, 3 with real Claude (11 of 11 criteria matched the gold labels). It found 3 bugs, all fixed with tests: a Windows temp-folder error that discarded good answers, status codes shown as "unrecognized code", and criterion checklists that went stale when a policy changed. See [docs/scenarios.md](docs/scenarios.md) and [docs/edge-cases.md](docs/edge-cases.md).
+- `docker compose up --build` with Keycloak (2026-12-27): Keycloak imported the realm, and its tokens carried issuer `localhost:8303`, audience `claimpilot-api` and the realm role. The API fetched the signing keys over the compose network. All five demo users got the right role from `/api/me`. These were refused: no token, forged headers and a tampered signature (401), a password sign-in through the browser client, and the admin opening patients (403). In Chrome: Sign in, then the Keycloak page (Authorization Code + PKCE S256), then back to the queue as the nurse. A reason naming the patient was saved with the name removed and a notice. Sign-out went through Keycloak. The admin saw only "Policy editions", and its reload worked. On Postgres, the chunk rows left by the older version were deleted on start (105 per-edition rows, all with vectors).
 - Real Claude eval (2026-12-25): 44 calls on Claude Opus, all valid JSON, 0 errors. Numbers above.
 
-**Not verified:** `docker compose up` (Docker engine not available during this run), the full 151-check set on real Claude (capped at 50 calls per run on purpose), the `anthropic` API judge (no API key).
+**Not verified:** the full 151-check set on real Claude (capped at 50 calls per run on purpose), the `anthropic` API judge (no API key).
 
 ## Repository map
 
@@ -180,9 +197,11 @@ python scripts/fetch_data.py                             # re-download raw Synth
 |---|---|
 | `backend/claimpilot/` | `fhir.py` facts · `policies.py` chunking · `retrieval.py` BM25/dense/RRF/rerank · `redaction.py` PHI · `llm.py` judges · `criteria.py` checklists · `engine.py` pipeline · `store.py` DB + audit · `api.py` FastAPI |
 | `backend/tests/` | pytest suite |
-| `web/` | Next.js UI (queue, intake, review, audit); `components/ui/` holds the design-system primitives |
+| `web/` | Next.js UI (sign-in, queue, intake, review, audit, policy editions); `components/ui/` holds the design-system primitives |
 | `evals/` | `cases.jsonl` labels, `build_cases.py`, `run_evals.py`, reports, `thresholds.json`, `promptfoo/` |
 | `data/policies/`, `data/patients/` | processed NCDs and slimmed Synthea bundles (committed) |
+| `backend/devidp/` | dev-only OIDC provider that plays Keycloak from the realm file (no Docker) |
+| `deploy/keycloak/` | the Keycloak realm export: roles, the PKCE web client, fake demo users |
 | `scripts/` | data fetch/prepare, Postgres verification |
 | `docs/guide/claimpilot-guide.pdf` | the whole project as one learning guide, with diagrams. Rebuild: `cd docs/guide; npm install; python build.py` |
 | `docs/scenarios.md` · `docs/edge-cases.md` | the real-world scenarios and every edge case tried |
